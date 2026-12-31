@@ -272,13 +272,26 @@ def main():
         time.sleep(1.5)
     if app.poll() is not None:
         sys.exit(f"La app se cerró sola: {app.returncode}")
+    def quedan():
+        if WIN:
+            lista = orden("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='rclone.exe'\" | ForEach-Object { \"$($_.ProcessId) padre $($_.ParentProcessId): $($_.CommandLine)\" }")
+        else:
+            lista = orden("ps", "-axo", "pid,ppid,command")
+        return [x for x in lista.splitlines() if "rclone" in x and x.rstrip().endswith(" rcd")]
+    # Sin esto, no ver ninguno después no probaría nada.
+    esperar("rclone está en marcha", quedan)
     app.kill()
     app.wait()
+    vivos = []
 
-    def quedan():
-        lista = orden("tasklist") if WIN else orden("ps", "-axo", "command")
-        return [x for x in lista.splitlines() if "rclone" in x and ("rcd" in x or WIN)]
-    esperar("rclone termina con la app", lambda: len(quedan()) <= (1 if WIN else 0), 10)
+    def ninguno():
+        vivos[:] = quedan()
+        return not vivos
+    try:
+        esperar("rclone termina con la app", ninguno, 10)
+    except SystemExit:
+        print(f"app: {app.pid}", *vivos, sep="\n")
+        raise
     print("Todo bien")
 
 
