@@ -1,0 +1,92 @@
+# Temporal: comprueba qué destinos compilan antes de portar. Se retira al terminar el port.
+name: Prueba técnica
+on:
+  push:
+    branches: [auditoria-y-port]
+    paths: [".github/workflows/prueba-tecnica.yml", ".github/prueba/**"]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        destino: [macos-arm64, macos-x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Instalar Blood 0.0.28
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
+          echo "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/blood" && tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          echo "BLOOD_DB=$RUNNER_TEMP/store" >> "$GITHUB_ENV"
+      - name: Ventana mínima
+        run: |
+          mkdir -p salida
+          cp -R .github/prueba "$RUNNER_TEMP/ventana"
+          cd "$RUNNER_TEMP/ventana"
+          blood pkg lock
+          blood load .
+          blood build ventana.main --target ${{ matrix.destino }} -o "$GITHUB_WORKSPACE/salida/ventana"
+      - name: Artery sin cambios
+        if: always()
+        run: |
+          blood pkg fetch
+          blood load .
+          blood build cliente.main --target ${{ matrix.destino }} -o salida/artery
+      - name: Qué salió
+        if: always()
+        run: file salida/* && otool -L salida/ventana
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prueba-${{ matrix.destino }}
+          path: salida
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Instalar Blood 0.0.28
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          curl.exe -fsSL -o $zip https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip
+          if ((Get-FileHash $zip).Hash -ne "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b") { throw "SHA-256 incorrecto" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1
+          $exe.DirectoryName >> $env:GITHUB_PATH
+          "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+          "BLOOD_DB=$env:RUNNER_TEMP\store" >> $env:GITHUB_ENV
+          "BLOOD_CC=C:\Program Files\LLVM\bin\clang.exe" >> $env:GITHUB_ENV
+      - name: Compilar ventana mínima y Artery
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
+          }
+          mkdir salida | Out-Null
+          $fallos = 0
+          Copy-Item -Recurse .github\prueba "$env:RUNNER_TEMP\ventana"
+          Push-Location "$env:RUNNER_TEMP\ventana"
+          blood pkg lock
+          blood load .
+          blood build ventana.main -o "$env:GITHUB_WORKSPACE\salida\ventana.exe"
+          if ($LASTEXITCODE) { $fallos++ }
+          Pop-Location
+          blood pkg fetch
+          blood load .
+          blood build cliente.main -o salida\artery.exe
+          if ($LASTEXITCODE) { $fallos++ }
+          exit $fallos
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prueba-windows-x64
+          path: salida
