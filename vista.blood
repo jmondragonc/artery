@@ -829,7 +829,7 @@ priv fn ajustes(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
                 v.text("idioma", idi.d("Idioma"), v.style(letra(t.foreground, t.font_sm, ui.FACE_REGULAR)))
                 v.row("idiomas", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     ajuste(mut v, "sistema", idi.d("El del sistema"), a.idioma.is_empty(), t, cliente.ajustes.Ajustes { idioma: "", ..a.clone() })
-                    for n in 0..7u64 { ajuste(mut v, cliente.idioma.CODIGOS[n], cliente.idioma.NOMBRES[n], a.idioma == cliente.idioma.CODIGOS[n], t, cliente.ajustes.Ajustes { idioma: cliente.idioma.CODIGOS[n].clone(), ..a.clone() }) }
+                    for n in 0..7u64 { ajuste(mut v, cliente.idioma.CODIGOS[n], idi.nombre(n), a.idioma == cliente.idioma.CODIGOS[n], t, cliente.ajustes.Ajustes { idioma: cliente.idioma.CODIGOS[n].clone(), ..a.clone() }) }
                 }
                 interruptor(mut v, "ocultos", idi.d("Mostrar archivos ocultos"), a.ocultos, t, cliente.ajustes.Ajustes { ocultos: !a.ocultos, ..a.clone() })
                 interruptor(mut v, "oscuro", idi.d("Modo oscuro"), a.oscuro, t, cliente.ajustes.Ajustes { oscuro: !a.oscuro, ..a.clone() })

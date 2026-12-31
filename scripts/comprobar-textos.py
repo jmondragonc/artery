@@ -10,7 +10,7 @@ import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Mayúscula inicial, pero no son frases para la persona.
-FUERA = {"Artery", "NUL", "Downloads", "Desktop", "Documents", "Name", "Size", "ModTime", "IsDir", "Español", "English", "Deutsch"}
+FUERA = {"Artery", "NUL", "Downloads", "Desktop", "Documents", "Name", "Size", "ModTime", "IsDir", "Español", "English", "Deutsch", "Chinese"}
 
 
 def literales(s):

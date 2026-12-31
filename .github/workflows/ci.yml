@@ -63,6 +63,8 @@ jobs:
   # Instala cada paquete en una máquina limpia y lo usa con ratón y teclado.
   usar:
     needs: probar
+    # Aunque falte un sistema, se prueban los paquetes de los demás.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:

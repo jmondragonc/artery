@@ -184,3 +184,6 @@ pub fn Idioma.fecha(i: Idioma, texto: str) -> str {
 /// Atajo con la tecla principal, como se escribe en este sistema.
 pub fn atajo(letra: str) -> str { if cliente.sistema.en_mac() { "⌘$letra" } else { "Ctrl+$letra" } }
 pub fn atajo_alt(tecla: str) -> str { if cliente.sistema.en_mac() { "⌥$tecla" } else { "Alt+$tecla" } }
+
+/// Nombre de un idioma para el selector. En Linux, la fuente de los demás idiomas no suele tener caracteres chinos.
+pub fn Idioma.nombre(i: Idioma, n: u64) -> str { if n == Idioma.Zh.columna() && i != .Zh && std.os.target() is .Linux { "Chinese" } else { NOMBRES[n].clone() } }
