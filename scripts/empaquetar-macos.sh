@@ -29,5 +29,10 @@ codesign -f -s - "$app"
 codesign --verify --deep --strict "$app"
 
 ln -s /Applications "$dir/dmg/Applications"
-hdiutil create -quiet -volname Artery -srcfolder "$dir/dmg" -format UDZO -ov "$salida/Artery-$version-macos-$arq.dmg"
+# En las máquinas de GitHub falla a veces con «Resource busy» mientras el sistema revisa los archivos nuevos.
+for intento in 1 2 3 4 5; do
+  hdiutil create -volname Artery -srcfolder "$dir/dmg" -format UDZO -ov "$salida/Artery-$version-macos-$arq.dmg" && break
+  [ "$intento" -lt 5 ] || exit 1
+  sleep 5
+done
 echo "$salida/Artery-$version-macos-$arq.dmg"

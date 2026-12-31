@@ -152,11 +152,9 @@ def leer(ruta):
         return f.read()
 
 
-def servir(nombre, puerto, *mas):
+def servir(nombre, puerto, *programa):
     registro = open(os.path.join(BASE, nombre + ".log"), "wb")
-    raiz = os.path.join(BASE, nombre)
-    # Sin caché, para que vea los cambios hechos en el disco.
-    procesos.append(subprocess.Popen([RCLONE, "serve", *mas, raiz, "--dir-cache-time", "0s", "--vfs-cache-mode", "off", "--config", "NUL" if WIN else "/dev/null"], stdout=registro, stderr=registro, stdin=subprocess.DEVNULL))
+    procesos.append(subprocess.Popen(programa, stdout=registro, stderr=registro, stdin=subprocess.DEVNULL))
     import socket
 
     def abierto():
@@ -178,7 +176,9 @@ def preparar():
     for x in (llave, anfitrion):
         orden("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", x)
     escribir(os.path.join(CASA, ".ssh", "known_hosts"), "[127.0.0.1]:2222 " + " ".join(leer(anfitrion + ".pub").split()[:2]) + "\n")
-    servir("sftp", 2222, "sftp", "--addr", "127.0.0.1:2222", "--user", "prueba", "--authorized-keys", llave + ".pub", "--key", anfitrion)
+    # Sin caché, para que vea los cambios hechos en el disco.
+    servir("sftp", 2222, RCLONE, "serve", "sftp", os.path.join(BASE, "sftp"), "--addr", "127.0.0.1:2222", "--user", "prueba", "--authorized-keys", llave + ".pub", "--key", anfitrion,
+           "--dir-cache-time", "0s", "--vfs-cache-mode", "off", "--config", "NUL" if WIN else "/dev/null")
     servidores = [{"id": "prueba-sftp", "nombre": "SFTP", "protocolo": "Sftp", "equipo": "127.0.0.1", "puerto": "2222", "usuario": "prueba", "acceso": "Clave", "archivo_clave": llave.replace("\\", "/")}]
     if MAC or WIN:
         cert, key = os.path.join(BASE, "cert.pem"), os.path.join(BASE, "key.pem")
@@ -188,8 +188,8 @@ def preparar():
             orden("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", cert)
         else:
             orden("certutil", "-addstore", "-f", "Root", cert)
-        servir("ftps", 990, "ftp", "--addr", ":990", "--user", "prueba", "--pass", CLAVE, "--cert", cert, "--key", key)
-        datos = {"id": "prueba-ftps", "nombre": "FTPS", "protocolo": "Ftps", "equipo": "localhost", "puerto": "990", "usuario": "prueba", "acceso": "Contrasena"}
+        servir("ftps", 2121, sys.executable, os.path.join(AQUI, "ftps.py"), os.path.join(BASE, "ftps"), "2121", "prueba", CLAVE, cert, key)
+        datos = {"id": "prueba-ftps", "nombre": "FTPS", "protocolo": "Ftps", "equipo": "localhost", "puerto": "2121", "usuario": "prueba", "acceso": "Contrasena"}
         servidores.append(datos)
         r = subprocess.run([EXE, "--ayudante"], input=json.dumps({"clase": "recordar", "datos": datos, "secreto": CLAVE}).encode(), capture_output=True, timeout=30)
         if json.loads(r.stdout)["error"]:
@@ -278,7 +278,7 @@ def main():
     def quedan():
         lista = orden("tasklist") if WIN else orden("ps", "-axo", "command")
         return [x for x in lista.splitlines() if "rclone" in x and ("rcd" in x or WIN)]
-    esperar("rclone termina con la app", lambda: len(quedan()) <= (len(procesos) - 1 if WIN else 0), 10)
+    esperar("rclone termina con la app", lambda: len(quedan()) <= (1 if WIN else 0), 10)
     print("Todo bien")
 
 

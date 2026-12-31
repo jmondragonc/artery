@@ -81,6 +81,10 @@ jobs:
         with:
           name: paquete-${{ matrix.paquete }}
           path: paquetes
+      - name: Servidor FTPS de prueba
+        run: |
+          python3 -m venv entorno
+          ${{ runner.os == 'Windows' && 'entorno\Scripts\python' || 'entorno/bin/python' }} -m pip -q install pyftpdlib==2.0.1 pyOpenSSL==25.0.0
       - name: Usar en macOS
         if: runner.os == 'macOS'
         run: |
@@ -89,7 +93,7 @@ jobs:
           hdiutil detach -quiet /tmp/artery-dmg
           codesign --verify --deep --strict /Applications/Artery.app
           m=/Applications/Artery.app/Contents/MacOS
-          python3 scripts/prueba/paquete.py $m/artery $m/rclone capturas
+          entorno/bin/python scripts/prueba/paquete.py $m/artery $m/rclone capturas
       - name: Usar en Windows
         if: runner.os == 'Windows'
         env:
@@ -100,7 +104,7 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\Artery"
           Expand-Archive (Get-Item paquetes\*-portable.zip).FullName portatil
           foreach ($x in "artery.exe", "rclone.exe") { if ((Get-FileHash "$app\$x").Hash -ne (Get-FileHash "portatil\Artery\$x").Hash) { throw "$x no es igual en los dos paquetes" } }
-          python scripts\prueba\paquete.py "$app\artery.exe" "$app\rclone.exe" capturas
+          entorno\Scripts\python scripts\prueba\paquete.py "$app\artery.exe" "$app\rclone.exe" capturas
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $d = Start-Process -Wait -PassThru "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
           if ($d.ExitCode -ne 0 -or (Test-Path "$app\artery.exe")) { throw "La desinstalación falló" }
