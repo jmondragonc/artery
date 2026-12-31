@@ -60,7 +60,7 @@ pub fn migas(ruta: str) -> Vec<Miga> {
     let absoluta = ruta.starts_with("/")
     let camino = if absoluta { "/" } else { "" }
     let lista = [Miga { texto: "/", ruta: "/" }]
-    if !absoluta { lista.push(Miga { texto: "Inicio", ruta: "" }) }
+    if !absoluta { lista.push(Miga { texto: cliente.idioma.clave("Inicio"), ruta: "" }) }
     for parte in ruta.split("/") {
         if !parte.is_empty() {
             camino = unir(camino, parte)
@@ -70,15 +70,15 @@ pub fn migas(ruta: str) -> Vec<Miga> {
     lista
 }
 
-/// Tamaño legible, con coma decimal.
+/// Tamaño legible, por traducir.
 pub fn tamano(bytes: i64) -> str {
     if bytes < 0 { return "" }
     let b = bytes.to_u64()
-    if b < 1000 { return "$b B" }
+    if b < 1000 { return cliente.idioma.m("{0} B", ["$b"]) }
     let unidad: u64 = if b < 1000000 { 1000 } else if b < 1000000000 { 1000000 } else { 1000000000 }
-    let nombre = if b < 1000000 { "KB" } else if b < 1000000000 { "MB" } else { "GB" }
+    let clave = if b < 1000000 { "{0},{1} KB" } else if b < 1000000000 { "{0},{1} MB" } else { "{0},{1} GB" }
     let decimas = (b % unidad) * 10 / unidad
-    "${b / unidad},$decimas $nombre"
+    cliente.idioma.m(clave, ["${b / unidad}", "$decimas"])
 }
 
 priv fn comparar(a: cliente.motor.Entrada, b: cliente.motor.Entrada, columna: Columna, descendente: bool) -> Ordering {
@@ -234,10 +234,10 @@ pub fn Panel.rodar(mut p: Panel, filas: i64, caben: u64) {
 pub fn Panel.resumen(p: Panel) -> str {
     if p.elegidos.is_empty() {
         let n = p.visibles.len()
-        return if n == 1 { "1 elemento" } else { "$n elementos" }
+        return cliente.idioma.m("{0} elemento|{0} elementos", ["$n"])
     }
     // Esto se calcula en cada dibujo: con selecciones enormes basta el número.
-    if p.elegidos.len() > 500 { return "${p.elegidos.len()} elementos" }
+    if p.elegidos.len() > 500 { return cliente.idioma.m("{0} elemento|{0} elementos", ["${p.elegidos.len()}"]) }
     let bytes: i64 = 0
     let carpetas = false
     for e in p.entradas {
@@ -246,6 +246,6 @@ pub fn Panel.resumen(p: Panel) -> str {
         }
     }
     let n = p.elegidos.len()
-    let que = if n == 1 { p.elegidos[0].clone() } else { "$n elementos" }
+    let que = if n == 1 { p.elegidos[0].clone() } else { cliente.idioma.m("{0} elemento|{0} elementos", ["$n"]) }
     if carpetas { que } else { "$que, ${tamano(bytes)}" }
 }

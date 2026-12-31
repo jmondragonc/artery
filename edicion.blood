@@ -78,7 +78,7 @@ pub fn Modelo.preferido(s: Modelo, nombre: str) -> str {
 
 fn elegir_programa(e: Entorno, mut s: Modelo, lado: Lado, nombre: str) needs { std.sys.Fs } {
     if lado == .Remoto && s.conexion.is_none() { return }
-    let (programas, buenos) = cliente.programas.listar(e.casa, e.datos, nombre)
+    let (programas, buenos) = cliente.programas.listar(e.casa, e.datos, nombre, cliente.idioma.CODIGOS[s.idioma().columna()])
     s.eleccion = .Some(Eleccion { lado, nombre: nombre.clone(), programas, buenos })
 }
 
@@ -107,7 +107,7 @@ fn abrir_archivo(e: Entorno, mut s: Modelo, lado: Lado, nombre: str, programa: s
     // Solo para esta cuenta: puede ser un archivo con contraseñas.
     std.sys.Fs.make_dir_all(base) catch { std.sys.IoError { .. } => {} }
     std.sys.Fs.create_dir_mode(copia, 448) catch { std.sys.IoError { kind, .. } => {
-        s.aviso = "No se pudo preparar la copia de trabajo: ${kind.message()}"
+        s.aviso = cliente.idioma.m("No se pudo preparar la copia de trabajo: {0}", [cliente.idioma.sistema(kind)])
         return
     } }
     let id = s.siguiente
@@ -133,6 +133,8 @@ priv fn parar(mut s: Modelo, i: u64, duda: str) {
     s.ediciones[i].duda = duda.clone()
 }
 
+priv fn porque(error: str) -> str { if error.is_empty() { cliente.idioma.clave("Ya no está en el servidor.") } else { cliente.motor.explicar(error) } }
+
 /// Respuesta de `mirar`.
 fn vista_edicion(mut s: Modelo, id: u64, error: str, datos: str) {
     let i = cual(s, id) ?? return
@@ -142,7 +144,7 @@ fn vista_edicion(mut s: Modelo, id: u64, error: str, datos: str) {
     match x.fase {
         .Preparando => {
             if !error.is_empty() || ahora.is_empty() {
-                s.aviso = "No se pudo abrir ${x.nombre}. ${if error.is_empty() { "Ya no está en el servidor." } else { cliente.motor.explicar(error) }}"
+                s.aviso = cliente.idioma.m("No se pudo abrir {0}. {1}", [x.nombre.clone(), porque(error)])
                 // Sin copia en marcha, `vigilar` la retira y borra su carpeta.
                 s.ediciones[i].fase = .Bajando
                 return
@@ -152,9 +154,9 @@ fn vista_edicion(mut s: Modelo, id: u64, error: str, datos: str) {
             copiar(mut s, i, false)
         }
         .Comprobando => {
-            if !error.is_empty() { parar(mut s, i, "No se pudo subir ${x.nombre}. ${cliente.motor.explicar(error)}") }
-            else if ahora.is_empty() { parar(mut s, i, "${x.nombre} ya no está en el servidor.") }
-            else if ahora != x.remoto { parar(mut s, i, "${x.nombre} cambió en el servidor mientras lo editabas.") }
+            if !error.is_empty() { parar(mut s, i, cliente.idioma.m("No se pudo subir {0}. {1}", [x.nombre.clone(), cliente.motor.explicar(error)])) }
+            else if ahora.is_empty() { parar(mut s, i, cliente.idioma.m("{0} ya no está en el servidor.", [x.nombre.clone()])) }
+            else if ahora != x.remoto { parar(mut s, i, cliente.idioma.m("{0} cambió en el servidor mientras lo editabas.", [x.nombre.clone()])) }
             else { subir(mut s, i) }
         }
         // Tras subir, esta es la nueva referencia.
@@ -207,7 +209,7 @@ fn vigilar(mut s: Modelo) needs { std.sys.Fs, std.sys.Process } {
         for t in s.tareas { if t.id == x.tarea && t.estado != .Cancelada { viva = true } }
         match x.fase {
             .Bajando => { if !viva { sobran.push(x.id) } }
-            .Subiendo => { if !viva { parar(mut s, i, "No se terminó de subir ${x.nombre}.") } }
+            .Subiendo => { if !viva { parar(mut s, i, cliente.idioma.m("No se terminó de subir {0}.", [x.nombre.clone()])) } }
             .Bajado => {
                 let m = marca(x.archivo()) ?? continue
                 s.ediciones[i].igual = m

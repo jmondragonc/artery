@@ -1,7 +1,7 @@
 /// Lo que cambia entre Linux, macOS y Windows: rutas, carpetas, llavero, papelera y programas.
 namespace cliente.sistema
 
-/// Funciones de `nativo/`. Solo las usa el proceso ayudante.
+/// Funciones de `nativo/`. Las que pueden tardar solo las usa el proceso ayudante.
 pub extern service Nativo {
     fn secreto_leer(id: [u8], mut sale: [u8], mut largo: u64) -> i32 = "artery_secreto_leer"
     fn secreto_guardar(id: [u8], nombre: [u8], clave: [u8]) -> i32 = "artery_secreto_guardar"
@@ -9,6 +9,7 @@ pub extern service Nativo {
     fn papelera(ruta: [u8]) -> i32 = "artery_papelera"
     fn abrir_con(ruta: [u8], preguntar: i32) -> i32 = "artery_abrir_con"
     fn idioma(mut sale: [u8]) -> u64 = "artery_idioma"
+    fn mensaje(texto: [u8]) = "artery_mensaje"
 }
 
 pub const BIEN: i32 = 0
@@ -125,12 +126,6 @@ pub fn orden_rclone(rclone: str) -> std.sys.Command {
 
 /// Archivo vacío del sistema.
 pub fn nada() -> str { if en_windows() { "NUL" } else { "/dev/null" } }
-
-/// Nombre del llavero de cada sistema, para los mensajes.
-pub fn llavero() -> str {
-    if en_windows() { return "el Administrador de credenciales" }
-    if en_mac() { "el Llavero" } else { "KWallet" }
-}
 
 /// Dónde buscar rclone: junto al ejecutable y, si no está, donde lo deja `instalar-dependencias.sh`.
 pub fn rclone(casa: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {

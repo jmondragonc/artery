@@ -88,3 +88,10 @@ uint64_t artery_idioma(uint8_t *sale, uint64_t caben) {
         return n;
     }
 }
+
+void artery_mensaje(const uint8_t *que, uint64_t que_n) {
+    @autoreleasepool {
+        NSString *t = texto(que, que_n);
+        if (t) CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL, CFSTR("Artery"), (__bridge CFStringRef)t, NULL, NULL, NULL, NULL);
+    }
+}

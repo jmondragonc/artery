@@ -13,7 +13,10 @@ test "nombre libre conserva la extensión" {
 }
 
 test "un archivo se copia desde la raíz fija de cada lado" {
-    let l = tarea(false).llamada()
+    let t = tarea(false)
+    // En Windows la raíz es la unidad.
+    if cliente.sistema.en_windows() { t.ruta_origen = "/C:/casa/año" }
+    let l = t.llamada()
     assert l.metodo == "operations/copyfile"
     assert l.json.contains("\"srcRemote\":\"casa/año\"")
     assert l.json.contains("\"dstRemote\":\"public/año (2)\"")
@@ -40,7 +43,7 @@ test "resumen de la cola" {
     let t = tarea(false)
     t.estado = .Lista
     let u = tarea(false)
-    assert resumen([t, u]) == "1 en curso, 1 lista"
+    assert cliente.idioma.Idioma.Es.x(resumen([t, u])) == "1 en curso, 1 lista"
 }
 
 test "el temporal se oculta solo mientras la copia está en marcha" {

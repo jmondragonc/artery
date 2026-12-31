@@ -21,7 +21,7 @@ test "rutas absolutas y relativas" {
     assert m[0] == Miga { texto: "/", ruta: "/" }
     assert m[2] == Miga { texto: "www", ruta: "/var/www" }
     assert migas("")[0].ruta == "/"
-    assert migas("")[1].texto == "Inicio"
+    assert migas("")[1].texto == cliente.idioma.clave("Inicio")
 }
 
 test "carpetas primero en cualquier orden, ocultos fuera" {
@@ -44,9 +44,9 @@ test "selección simple y múltiple" {
     let p = Panel {}
     p.recibir([e("a", 1500, false), e("b", 500, false)])
     p.elegir("a", false)
-    assert p.resumen() == "a, 1,5 KB"
+    assert cliente.idioma.Idioma.Es.x(p.resumen()) == "a, 1,5 KB"
     p.elegir("b", true)
-    assert p.resumen() == "2 elementos, 2,0 KB"
+    assert cliente.idioma.Idioma.Es.x(p.resumen()) == "2 elementos, 2,0 KB"
     p.elegir("a", true)
     assert p.elegidos == ["b"]
 }

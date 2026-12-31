@@ -1,0 +1,186 @@
+/// Idiomas de la interfaz. La frase en español es la clave; las demás están en `textos.blood`.
+///
+/// Los módulos que no conocen el idioma crean frases con `m`, que guarda la clave y sus datos.
+/// La vista las traduce al mostrarlas con `d` o `x`. Así un cambio de idioma afecta también a lo ya escrito.
+namespace cliente.idioma
+
+@derive(Copy, Eq)
+pub enum Idioma { Es, En, Pt, Fr, De, Ru, Zh }
+
+/// Código guardado en los ajustes y nombre de cada idioma en ese mismo idioma.
+pub const CODIGOS: [str; 7] = ["es", "en", "pt", "fr", "de", "ru", "zh"]
+pub const NOMBRES: [str; 7] = ["Español", "English", "Português", "Français", "Deutsch", "Русский", "中文"]
+
+priv const ABRE: u8 = 1
+priv const SEPARA: u8 = 2
+priv const CIERRA: u8 = 3
+
+pub fn Idioma.columna(i: Idioma) -> u64 {
+    match i { .Es => 0, .En => 1, .Pt => 2, .Fr => 3, .De => 4, .Ru => 5, .Zh => 6 }
+}
+
+/// Idioma de un código como `es`, `pt_BR.UTF-8` o `zh-Hans-CN`. `None` si no está entre los disponibles.
+pub fn de_codigo(codigo: str) -> Option<Idioma> {
+    let c = std.text.ascii_lower_str(codigo.trim())
+    let todos = [Idioma.Es, .En, .Pt, .Fr, .De, .Ru, .Zh]
+    for i in 0..7u64 {
+        if !c.starts_with(CODIGOS[i]) { continue }
+        if c.len() == 2 || c.byte(2) == '-' || c.byte(2) == '_' || c.byte(2) == '.' { return .Some(todos[i]) }
+    }
+    .None
+}
+
+/// Idioma que se usa: el elegido, si no el del sistema, y si no inglés.
+pub fn cual(elegido: str, sistema: str) -> Idioma { de_codigo(elegido) ?? de_codigo(sistema) ?? .En }
+
+/// Código del idioma del sistema, o vacío si no se sabe.
+pub fn del_sistema() -> str needs { std.sys.Env, cliente.sistema.Nativo } {
+    if std.os.target() is .Linux {
+        for x in ["LC_ALL", "LC_MESSAGES", "LANG"] { if std.sys.Env.var_non_empty(x) is .Some(v) { return v } }
+        return ""
+    }
+    let sitio = std.bytes.Bytes.zeroed(96)
+    let n = cliente.sistema.Nativo.idioma(mut sitio.slice_mut(0, 96))
+    std.bytes.to_str(sitio.view_of()[0..n]) ?? ""
+}
+
+priv fn marca(b: u8) -> str { std.bytes.to_str([b]) ?? "" }
+
+/// Frase por traducir con sus datos. `{0}`, `{1}`… dicen dónde va cada uno.
+pub fn m(clave: str, datos: Vec<str>) -> str {
+    let r = "${marca(ABRE)}$clave"
+    for d in datos {
+        r.push(marca(SEPARA))
+        r.push(d)
+    }
+    r.push(marca(CIERRA))
+    r
+}
+
+priv fn marcada(texto: str) -> bool {
+    for k in 0..texto.len() { if texto.byte(k) == ABRE { return true } }
+    false
+}
+
+/// Marca un texto como frase del catálogo, para usarlo como dato de otra. Si no está en él, queda igual.
+pub fn clave(texto: str) -> str { if texto.is_empty() || marcada(texto) { texto.clone() } else { m(texto, []) } }
+
+/// Error del sistema operativo.
+pub fn sistema(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => m("no existe", [])
+        .Denied | .NotPermitted => m("sin permiso", [])
+        .Exists => m("ya existe", [])
+        .NotEmpty => m("la carpeta no está vacía", [])
+        .TimedOut => m("se agotó el tiempo", [])
+        _ => kind.message()
+    }
+}
+
+/// Forma del plural que toca en cada idioma.
+pub fn forma(i: Idioma, n: u64) -> u64 {
+    match i {
+        .Zh => 0
+        // En francés y en portugués de Brasil, cero va en singular.
+        .Fr | .Pt => if n < 2 { 0 } else { 1 }
+        .Ru => {
+            let d = n % 10
+            let c = n % 100
+            if d == 1 && c != 11 { return 0 }
+            if d >= 2 && d <= 4 && !(c >= 12 && c <= 14) { 1 } else { 2 }
+        }
+        _ => if n == 1 { 0 } else { 1 }
+    }
+}
+
+/// Traduce una clave ya separada y coloca sus datos.
+priv fn armar(i: Idioma, clave: str, datos: Vec<str>) -> str {
+    let plantilla = ""
+    for k in 0..cliente.textos.TEXTOS.len() {
+        if cliente.textos.TEXTOS[k][0] == clave {
+            plantilla = cliente.textos.TEXTOS[k][i.columna()].clone()
+            break
+        }
+    }
+    // Lo que no está en el catálogo es un texto ajeno, como un error de rclone: se muestra igual.
+    if plantilla.is_empty() { return clave.clone() }
+    if plantilla.contains("|") {
+        let formas = plantilla.split("|")
+        let n = if datos.is_empty() { 0 } else { std.num.parse_u64(datos[0]) ?? 0 }
+        plantilla = formas[std.num.min(forma(i, n), formas.len() - 1)].clone()
+    }
+    // Se recorre una sola vez: un dato que contenga `{0}` no se vuelve a sustituir.
+    let r = ""
+    let desde: u64 = 0
+    let p: u64 = 0
+    while p + 2 < plantilla.len() {
+        let b = plantilla.byte(p + 1)
+        if plantilla.byte(p) == '{' && plantilla.byte(p + 2) == '}' && b >= '0' && b <= '9' {
+            let cual = (b - '0').to_u64()
+            r.push(plantilla[desde..p])
+            if cual < datos.len() { r.push(datos[cual]) }
+            p += 3
+            desde = p
+        } else { p += 1 }
+    }
+    r.push(plantilla[desde..plantilla.len()])
+    r
+}
+
+/// Traduce las frases que haya dentro de un texto y deja igual lo demás. Para textos que pueden ser de la persona.
+pub fn Idioma.x(i: Idioma, texto: str) -> str {
+    if !marcada(texto) { return texto.clone() }
+    let r = ""
+    let desde: u64 = 0
+    let nivel: u64 = 0
+    let trozo: u64 = 0
+    let partes: Vec<str> = []
+    for k in 0..texto.len() {
+        let b = texto.byte(k)
+        if b == ABRE {
+            if nivel == 0 {
+                r.push(texto[desde..k])
+                trozo = k + 1
+            }
+            nivel += 1
+        } else if b == SEPARA && nivel == 1 {
+            partes.push(texto[trozo..k].clone())
+            trozo = k + 1
+        } else if b == CIERRA && nivel > 0 {
+            nivel -= 1
+            if nivel == 0 {
+                partes.push(texto[trozo..k].clone())
+                let datos: Vec<str> = []
+                for j in 1..partes.len() { datos.push(i.x(partes[j])) }
+                r.push(armar(i, partes[0], datos))
+                partes = []
+                desde = k + 1
+            }
+        }
+    }
+    r.push(texto[desde..texto.len()])
+    r
+}
+
+/// Traduce una frase del catálogo, esté o no marcada.
+pub fn Idioma.d(i: Idioma, texto: str) -> str { i.x(clave(texto)) }
+
+/// Fecha de rclone (`2026-12-30T10:00:00Z`) como se escribe en cada idioma.
+pub fn Idioma.fecha(i: Idioma, texto: str) -> str {
+    if texto.len() < 16 { return "" }
+    let a = texto[0..4].clone()
+    let mes = texto[5..7].clone()
+    let dia = texto[8..10].clone()
+    let hora = texto[11..16].clone()
+    match i {
+        // En inglés, 03/04 es ambiguo entre países.
+        .En => "$a-$mes-$dia $hora"
+        .De | .Ru => "$dia.$mes.$a $hora"
+        .Zh => "$a/$mes/$dia $hora"
+        _ => "$dia/$mes/$a $hora"
+    }
+}
+
+/// Atajo con la tecla principal, como se escribe en este sistema.
+pub fn atajo(letra: str) -> str { if cliente.sistema.en_mac() { "⌘$letra" } else { "Ctrl+$letra" } }
+pub fn atajo_alt(tecla: str) -> str { if cliente.sistema.en_mac() { "⌥$tecla" } else { "Alt+$tecla" } }

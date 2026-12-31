@@ -119,7 +119,7 @@ pub fn arrancar(rclone: str) -> (std.sys.IoChild, Sesion) needs { std.sys.Proces
     orden.env = .Some(move entorno)
     // En macOS la entrada queda abierta mientras viva la app: así se sabe cuándo muere.
     let opciones = std.sys.SpawnOptions { stdin: if cliente.sistema.en_mac() { .Pipe } else { .Null }, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true }
-    let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail Fallo { mensaje: "No se pudo iniciar rclone en $rclone" } }
+    let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail Fallo { mensaje: cliente.idioma.m("No se pudo iniciar rclone en {0}", [rclone.clone()]) } }
     let salida = std.bytes.Bytes.new()
     for _ in 0..50 {
         let _ = try hijo.read_stderr_within(mut salida, 100000000)
@@ -187,10 +187,10 @@ pub fn enraizar(servidor: Servidor, ruta: str) -> Servidor {
 
 /// Llama a rclone sin esperar la respuesta.
 pub fn enviar(s: Sesion, metodo: str, json: str) -> Peticion needs { std.sys.Net } fails { Fallo } {
-    let fd = pedir(s, metodo, json) catch { std.sys.IoError { kind, .. } => fail Fallo { mensaje: "No se pudo hablar con rclone: ${kind.message()}" } }
+    let fd = pedir(s, metodo, json) catch { std.sys.IoError { kind, .. } => fail Fallo { mensaje: cliente.idioma.m("No se pudo hablar con rclone: {0}", [cliente.idioma.sistema(kind)]) } }
     std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { kind, .. } => {
         std.sys.Net.close_quiet(move fd)
-        fail Fallo { mensaje: "No se pudo preparar la conexión: ${kind.message()}" }
+        fail Fallo { mensaje: cliente.idioma.m("No se pudo preparar la conexión: {0}", [cliente.idioma.sistema(kind)]) }
     } }
     Peticion { fd: move fd, recibido: std.bytes.Bytes.new() }
 }
@@ -208,7 +208,7 @@ pub fn avanzar(mut p: Peticion) -> bool needs { std.sys.Net } fails { Fallo } {
     while true {
         let n = std.sys.Net.recv_upto(p.fd, mut p.recibido, 65536) catch { std.sys.IoError { kind, .. } => {
             if kind is .WouldBlock { return false }
-            fail Fallo { mensaje: "Se cortó la conexión con rclone: ${kind.message()}" }
+            fail Fallo { mensaje: cliente.idioma.m("Se cortó la conexión con rclone: {0}", [cliente.idioma.sistema(kind)]) }
         } }
         if n == 0 { return true }
     }
@@ -217,7 +217,7 @@ pub fn avanzar(mut p: Peticion) -> bool needs { std.sys.Net } fails { Fallo } {
 
 /// Oscurece una contraseña como la espera rclone. Espera la respuesta, que es local e inmediata.
 pub fn oscurecer(s: Sesion, clave: str) -> str needs { std.sys.Net } fails { Fallo } {
-    let fd = pedir(s, "core/obscure", std.json.encode(Oscurecer { clear: clave.clone() })) catch { std.sys.IoError { kind, .. } => fail Fallo { mensaje: "No se pudo hablar con rclone: ${kind.message()}" } }
+    let fd = pedir(s, "core/obscure", std.json.encode(Oscurecer { clear: clave.clone() })) catch { std.sys.IoError { kind, .. } => fail Fallo { mensaje: cliente.idioma.m("No se pudo hablar con rclone: {0}", [cliente.idioma.sistema(kind)]) } }
     let p = Peticion { fd: move fd, recibido: std.bytes.Bytes.new() }
     let listo = try avanzar(mut p)
     let Peticion { fd: cerrar, recibido } = move p
@@ -244,18 +244,18 @@ pub fn es_desconocido(mensaje: str) -> bool {
 
 /// Traduce los errores habituales. Los demás se muestran tal como llegan.
 pub fn explicar(mensaje: str) -> str {
-    if mensaje.contains("knownhosts: key mismatch") { return "La huella del servidor no coincide con la guardada en ~/.ssh/known_hosts. Puede ser una reinstalación o alguien que intercepta la conexión. No se conectó." }
-    if mensaje.contains("unable to authenticate") || mensaje.contains("530 ") { return "El servidor rechazó el acceso. Revisa el usuario y la clave o contraseña." }
-    if mensaje.contains("passphrase protected") { return "La clave SSH tiene frase de paso. Escríbela en Editar servidor." }
-    if mensaje.contains("decryption password incorrect") { return "La frase de paso de la clave SSH no es correcta." }
-    if mensaje.contains("x509:") { return "El certificado del servidor no es de confianza. No se conectó." }
-    if mensaje.contains("failed to remove directories") { return "La carpeta no quedó vacía. Puede contener enlaces, que no se tocan, o archivos protegidos." }
-    if mensaje.contains("no space left") { return "No queda espacio en el destino." }
-    if mensaje.contains("no such host") { return "No existe ningún servidor con ese nombre." }
-    if mensaje.contains("connection refused") { return "El servidor no acepta conexiones en ese puerto." }
-    if mensaje.contains("i/o timeout") { return "El servidor no respondió a tiempo." }
-    if mensaje.contains("directory not found") { return "La carpeta no existe." }
-    if mensaje.contains("permission denied") || mensaje.contains("Permission denied") || mensaje.contains("SSH_FX_PERMISSION_DENIED") { return "El servidor o tu equipo no dan permiso para esto." }
-    if mensaje.contains("failed to read private key") || mensaje.contains("key_file") { return "No se pudo leer el archivo de clave: $mensaje" }
+    if mensaje.contains("knownhosts: key mismatch") { return cliente.idioma.clave("La huella del servidor no coincide con la guardada en ~/.ssh/known_hosts. Puede ser una reinstalación o alguien que intercepta la conexión. No se conectó.") }
+    if mensaje.contains("unable to authenticate") || mensaje.contains("530 ") { return cliente.idioma.clave("El servidor rechazó el acceso. Revisa el usuario y la clave o contraseña.") }
+    if mensaje.contains("passphrase protected") { return cliente.idioma.clave("La clave SSH tiene frase de paso. Escríbela en Editar servidor.") }
+    if mensaje.contains("decryption password incorrect") { return cliente.idioma.clave("La frase de paso de la clave SSH no es correcta.") }
+    if mensaje.contains("x509:") { return cliente.idioma.clave("El certificado del servidor no es de confianza. No se conectó.") }
+    if mensaje.contains("failed to remove directories") { return cliente.idioma.clave("La carpeta no quedó vacía. Puede contener enlaces, que no se tocan, o archivos protegidos.") }
+    if mensaje.contains("no space left") { return cliente.idioma.clave("No queda espacio en el destino.") }
+    if mensaje.contains("no such host") { return cliente.idioma.clave("No existe ningún servidor con ese nombre.") }
+    if mensaje.contains("connection refused") { return cliente.idioma.clave("El servidor no acepta conexiones en ese puerto.") }
+    if mensaje.contains("i/o timeout") { return cliente.idioma.clave("El servidor no respondió a tiempo.") }
+    if mensaje.contains("directory not found") { return cliente.idioma.clave("La carpeta no existe.") }
+    if mensaje.contains("permission denied") || mensaje.contains("Permission denied") || mensaje.contains("SSH_FX_PERMISSION_DENIED") { return cliente.idioma.clave("El servidor o tu equipo no dan permiso para esto.") }
+    if mensaje.contains("failed to read private key") || mensaje.contains("key_file") { return cliente.idioma.m("No se pudo leer el archivo de clave: {0}", [cliente.idioma.clave(mensaje)]) }
     mensaje.clone()
 }

@@ -7,15 +7,15 @@ runs:
       shell: bash
       run: |
         sudo apt-get update -q
-        sudo apt-get install -qy --no-install-recommends clang-18 lld-18 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig1-dev fonts-dejavu-core mesa-vulkan-drivers libvulkan1
+        sudo apt-get install -qy --no-install-recommends clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig1-dev fonts-dejavu-core mesa-vulkan-drivers libvulkan1
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
         echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
         unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
         for h in webgpu.h wgpu.h; do sudo install -Dm644 "$(find "$RUNNER_TEMP/wgpu" -name $h | head -1)" /usr/local/include/webgpu/$h; done
         sudo install -Dm755 "$(find "$RUNNER_TEMP/wgpu" -name libwgpu_native.so | head -1)" /usr/local/lib/libwgpu_native.so
         sudo ldconfig
-        echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
-        echo "BLOOD_CC=/usr/lib/llvm-18/bin/clang" >> "$GITHUB_ENV"
+        echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+        echo "BLOOD_CC=/usr/lib/llvm-19/bin/clang" >> "$GITHUB_ENV"
     - if: runner.os != 'Windows'
       shell: bash
       run: |

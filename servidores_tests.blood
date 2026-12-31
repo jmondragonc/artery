@@ -70,8 +70,8 @@ test "la conexión lleva solo lo que usa cada acceso" {
 
 test "un archivo guardado por la versión anterior se sigue leyendo" {
     provide { std.sys.MemFs() } {
-        std.sys.Fs.make_dir_all("/casa/.config/artery")?
-        std.sys.Fs.write_atomic("/casa/.config/artery/servidores.json", std.bytes.of_str("[{\"id\":\"1\",\"nombre\":\"T\",\"protocolo\":\"Sftp\",\"equipo\":\"x\",\"puerto\":\"22\",\"usuario\":\"a\",\"carpeta\":\"\",\"acceso\":\"Clave\",\"archivo_clave\":\"~/.ssh/k\"}]"))?
+        std.sys.Fs.make_dir_all(carpeta_datos("/casa"))?
+        std.sys.Fs.write_atomic("${carpeta_datos("/casa")}/servidores.json", std.bytes.of_str("[{\"id\":\"1\",\"nombre\":\"T\",\"protocolo\":\"Sftp\",\"equipo\":\"x\",\"puerto\":\"22\",\"usuario\":\"a\",\"carpeta\":\"\",\"acceso\":\"Clave\",\"archivo_clave\":\"~/.ssh/k\"}]"))?
         let l = cargar("/casa")?
         assert l.len() == 1
         assert !l[0].con_frase
@@ -89,12 +89,12 @@ test "la frase de paso va en su campo, no como contraseña" {
 test "los datos del nombre anterior se mudan una sola vez" {
     provide { std.sys.MemFs() } {
         mudar("/casa")?
-        std.sys.Fs.make_dir_all("/casa/.config/cliente-sftp")?
-        std.sys.Fs.write_atomic("/casa/.config/cliente-sftp/servidores.json", std.bytes.of_str("[]"))?
+        std.sys.Fs.make_dir_all("${cliente.sistema.base_datos("/casa")}/cliente-sftp")?
+        std.sys.Fs.write_atomic("${cliente.sistema.base_datos("/casa")}/cliente-sftp/servidores.json", std.bytes.of_str("[]"))?
         mudar("/casa")?
-        assert std.sys.Fs.exists("/casa/.config/artery/servidores.json")?
+        assert std.sys.Fs.exists("${carpeta_datos("/casa")}/servidores.json")?
         guardar("/casa", [Guardado { id: "1" }])?
-        std.sys.Fs.make_dir_all("/casa/.config/cliente-sftp")?
+        std.sys.Fs.make_dir_all("${cliente.sistema.base_datos("/casa")}/cliente-sftp")?
         mudar("/casa")?
         assert cargar("/casa")?.len() == 1
     }
@@ -109,11 +109,11 @@ test "se pide el tipo de clave que ya está guardado" {
 
 test "los datos de Phoenix FTP pasan a Artery" {
     provide { std.sys.MemFs() } {
-        std.sys.Fs.make_dir_all("/casa/.config/phoenix-ftp")?
-        std.sys.Fs.write_atomic("/casa/.config/phoenix-ftp/servidores.json", std.bytes.of_str("[{\"id\":\"9\"}]"))?
+        std.sys.Fs.make_dir_all("${cliente.sistema.base_datos("/casa")}/phoenix-ftp")?
+        std.sys.Fs.write_atomic("${cliente.sistema.base_datos("/casa")}/phoenix-ftp/servidores.json", std.bytes.of_str("[{\"id\":\"9\"}]"))?
         mudar("/casa")?
         assert cargar("/casa")?[0].id == "9"
-        assert !std.sys.Fs.exists("/casa/.config/phoenix-ftp")?
+        assert !std.sys.Fs.exists("${cliente.sistema.base_datos("/casa")}/phoenix-ftp")?
     }
 }
 
@@ -136,16 +136,16 @@ test "una arroba en la carpeta no se toma por usuario" {
 
 test "guardar aparta un archivo dañado en lugar de pisarlo" {
     provide { std.sys.MemFs() } {
-        std.sys.Fs.make_dir_all("/casa/.config/artery")?
+        std.sys.Fs.make_dir_all(carpeta_datos("/casa"))?
         for texto in ["[{roto", "otra cosa"] {
-            std.sys.Fs.write_atomic("/casa/.config/artery/servidores.json", std.bytes.of_str(texto))?
+            std.sys.Fs.write_atomic("${carpeta_datos("/casa")}/servidores.json", std.bytes.of_str(texto))?
             assert (try cargar("/casa")) is .Err(_)
             guardar("/casa", [Guardado { id: "1" }])?
             assert cargar("/casa")?.len() == 1
         }
-        assert std.sys.Fs.read_text("/casa/.config/artery/servidores.json.ilegible-1")? == "[{roto"
-        assert std.sys.Fs.read_text("/casa/.config/artery/servidores.json.ilegible-2")? == "otra cosa"
+        assert std.sys.Fs.read_text("${carpeta_datos("/casa")}/servidores.json.ilegible-1")? == "[{roto"
+        assert std.sys.Fs.read_text("${carpeta_datos("/casa")}/servidores.json.ilegible-2")? == "otra cosa"
         guardar("/casa", [])?
-        assert !std.sys.Fs.exists("/casa/.config/artery/servidores.json.ilegible-3")?
+        assert !std.sys.Fs.exists("${carpeta_datos("/casa")}/servidores.json.ilegible-3")?
     }
 }

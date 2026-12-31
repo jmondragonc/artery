@@ -1,4 +1,4 @@
-/// Servidores guardados, sus contraseñas en KWallet y la huella de cada equipo.
+/// Servidores guardados, sus contraseñas en el llavero y la huella de cada equipo.
 namespace cliente.servidores
 
 @derive(Copy, Eq, std.Json)
@@ -19,7 +19,7 @@ pub struct Guardado {
     pub carpeta: str = ""
     pub acceso: Acceso = .Clave
     pub archivo_clave: str = ""
-    /// La clave SSH tiene frase de paso, guardada en KWallet.
+    /// La clave SSH tiene frase de paso, guardada en el llavero.
     pub con_frase: bool = false
     /// Carpetas fijadas en la barra de lugares.
     pub lugares: Vec<str> = []
@@ -108,7 +108,7 @@ pub fn conexion(g: Guardado, casa: str, clave: str) -> cliente.motor.Servidor {
 /// Indica si la conexión usa contraseña. FTP no admite otra cosa.
 pub fn usa_contrasena(g: Guardado) -> bool { g.protocolo != .Sftp || g.acceso == .Contrasena }
 
-/// Indica si hay algo de este servidor en KWallet: contraseña o frase de paso.
+/// Indica si hay algo de este servidor en el llavero: contraseña o frase de paso.
 pub fn usa_secreto(g: Guardado) -> bool { usa_contrasena(g) || (g.acceso == .Clave && g.con_frase) }
 
 /// Aplica a `real` lo escrito sobre un campo que solo muestra puntos.
@@ -174,7 +174,7 @@ pub fn mudar(casa: str) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     for quien in ANTES {
         let vieja = "${cliente.sistema.base_datos(casa)}/$quien"
         if !(std.sys.Fs.exists(vieja) catch { std.sys.IoError { .. } => false }) { continue }
-        std.sys.Fs.rename(vieja, nueva) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron traer tus servidores desde $vieja: ${kind.message()}" } }
+        std.sys.Fs.rename(vieja, nueva) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudieron traer tus servidores desde {0}: {1}", [vieja.clone(), cliente.idioma.sistema(kind)]) } }
         return
     }
 }
@@ -185,11 +185,11 @@ pub fn cargar(casa: str) -> Vec<Guardado> needs { std.sys.Fs } fails { cliente.m
     let texto = std.sys.Fs.read_text(ruta) catch {
         std.sys.IoError { kind, .. } => {
             if kind is .NotFound { return [] }
-            fail cliente.motor.Fallo { mensaje: "No se pudo leer $ruta: ${kind.message()}" }
+            fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudo leer {0}: {1}", [ruta.clone(), cliente.idioma.sistema(kind)]) }
         }
-        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" }
+        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("{0} está dañado", [ruta.clone()]) }
     }
-    std.json.decode<Vec<Guardado>>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" } }
+    std.json.decode<Vec<Guardado>>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("{0} está dañado", [ruta.clone()]) } }
 }
 
 /// Cambia de nombre un archivo que no se pudo leer, para no escribir encima. Si no existe, no hace nada.
@@ -197,19 +197,19 @@ pub fn apartar(ruta: str) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     if !(std.sys.Fs.exists(ruta) catch { std.sys.IoError { .. } => true }) { return }
     let n: u64 = 1
     while std.sys.Fs.exists("$ruta.ilegible-$n") catch { std.sys.IoError { .. } => false } { n += 1 }
-    std.sys.Fs.rename(ruta, "$ruta.ilegible-$n") catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se guardó nada, para no perder $ruta, que no se puede leer: ${kind.message()}" } }
+    std.sys.Fs.rename(ruta, "$ruta.ilegible-$n") catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se guardó nada, para no perder {0}, que no se puede leer: {1}", [ruta.clone(), cliente.idioma.sistema(kind)]) } }
 }
 
 /// Guarda la lista completa de una vez, sin dejar archivos a medias.
 pub fn guardar(casa: str, lista: Vec<Guardado>) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     let carpeta = carpeta_datos(casa)
-    std.sys.Fs.make_dir_all(carpeta) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudo crear $carpeta: ${kind.message()}" } }
+    std.sys.Fs.make_dir_all(carpeta) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudo crear {0}: {1}", [carpeta.clone(), cliente.idioma.sistema(kind)]) } }
     let ruta = "$carpeta/servidores.json"
     let previo: Option<str> = try std.sys.Fs.read_text(ruta)
     let sano = if previo is .Some(t) { (try std.json.decode<Vec<Guardado>>(t)) is .Ok(_) } else { false }
     if !sano { apartar(ruta)? }
     std.sys.Fs.write_atomic(ruta, std.bytes.of_str(std.json.encode(lista))) catch {
-        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los servidores: ${kind.message()}" }
+        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudieron guardar los servidores: {0}", [cliente.idioma.sistema(kind)]) }
     }
 }
 
@@ -230,48 +230,48 @@ priv fn ejecutar(programa: str, args: Vec<str>, entrada: str) -> std.sys.Output 
 
 priv fn bien(o: std.sys.Output) -> bool { if o.status is .Code(code) { code == 0 } else { false } }
 
-/// Guarda la contraseña en KWallet. Viaja por la entrada estándar.
+/// Guarda la contraseña en el llavero. Viaja por la entrada estándar.
 pub fn recordar(id: str, nombre: str, contrasena: str) needs { std.sys.Process, cliente.sistema.Nativo } fails { cliente.motor.Fallo } {
     if !(std.os.target() is .Linux) {
-        if cliente.sistema.Nativo.secreto_guardar(id, nombre, contrasena) != cliente.sistema.BIEN { fail cliente.motor.Fallo { mensaje: "No se pudo guardar la contraseña en ${cliente.sistema.llavero()}." } }
+        if cliente.sistema.Nativo.secreto_guardar(id, nombre, contrasena) != cliente.sistema.BIEN { fail cliente.motor.Fallo { mensaje: "No se pudo guardar la contraseña en el llavero del sistema." } }
         return
     }
     let o = ejecutar("secret-tool", ["store", "--label=Artery: $nombre", "aplicacion", APLICACION.clone(), "servidor", id.clone()], contrasena) catch {
-        std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
+        std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el llavero del sistema." }
     }
-    if !bien(o) { fail cliente.motor.Fallo { mensaje: "KWallet no guardó la contraseña" } }
+    if !bien(o) { fail cliente.motor.Fallo { mensaje: "No se pudo guardar la contraseña en el llavero del sistema." } }
 }
 
-/// Recupera la contraseña de KWallet.
+/// Recupera la contraseña del llavero.
 pub fn contrasena(id: str) -> str needs { std.sys.Process, cliente.sistema.Nativo } fails { cliente.motor.Fallo } {
     if !(std.os.target() is .Linux) {
         let sitio = std.bytes.Bytes.zeroed(4096)
         let largo: u64 = 0
         let r = cliente.sistema.Nativo.secreto_leer(id, mut sitio.slice_mut(0, 4096), mut largo)
-        if r == cliente.sistema.NO_ESTA { fail cliente.motor.Fallo { mensaje: "No hay contraseña de este servidor en ${cliente.sistema.llavero()}. Edítalo y escríbela otra vez." } }
-        if r != cliente.sistema.BIEN { fail cliente.motor.Fallo { mensaje: "No se pudo leer la contraseña de ${cliente.sistema.llavero()}." } }
-        return std.bytes.to_str(sitio.view_of()[0..largo]) catch { std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo leer la contraseña de ${cliente.sistema.llavero()}." } }
+        if r == cliente.sistema.NO_ESTA { fail cliente.motor.Fallo { mensaje: "El llavero del sistema no tiene la contraseña de este servidor. Edítalo y escríbela otra vez." } }
+        if r != cliente.sistema.BIEN { fail cliente.motor.Fallo { mensaje: "No se pudo leer la contraseña del llavero del sistema." } }
+        return std.bytes.to_str(sitio.view_of()[0..largo]) catch { std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo leer la contraseña del llavero del sistema." } }
     }
     // Primero el nombre actual: una contraseña cambiada después de la mudanza está ahí.
     for quien in [APLICACION, ANTES[0], ANTES[1]] {
         let o = ejecutar("secret-tool", ["lookup", "aplicacion", quien.clone(), "servidor", id.clone()], "") catch {
-            std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
+            std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el llavero del sistema." }
         }
         if bien(o) && !o.stdout.is_empty() { return o.stdout }
     }
-    fail cliente.motor.Fallo { mensaje: "KWallet no tiene la contraseña de este servidor. Edítalo y escríbela otra vez." }
+    fail cliente.motor.Fallo { mensaje: "El llavero del sistema no tiene la contraseña de este servidor. Edítalo y escríbela otra vez." }
 }
 
-/// Borra la contraseña de KWallet. Que no exista no es un error.
+/// Borra la contraseña del llavero. Que no exista no es un error.
 pub fn olvidar(id: str) needs { std.sys.Process, cliente.sistema.Nativo } fails { cliente.motor.Fallo } {
     if !(std.os.target() is .Linux) {
         let r = cliente.sistema.Nativo.secreto_borrar(id)
-        if r != cliente.sistema.BIEN && r != cliente.sistema.NO_ESTA { fail cliente.motor.Fallo { mensaje: "No se pudo borrar la contraseña de ${cliente.sistema.llavero()}." } }
+        if r != cliente.sistema.BIEN && r != cliente.sistema.NO_ESTA { fail cliente.motor.Fallo { mensaje: "No se pudo borrar la contraseña del llavero del sistema." } }
         return
     }
     for quien in [APLICACION, ANTES[0], ANTES[1]] {
         let _ = ejecutar("secret-tool", ["clear", "aplicacion", quien.clone(), "servidor", id.clone()], "") catch {
-            std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
+            std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el llavero del sistema." }
         }
     }
 }
@@ -335,20 +335,20 @@ pub fn confiar(casa: str, h: Huella) needs { std.sys.Fs } fails { cliente.motor.
     let ruta = "$casa/.ssh/known_hosts"
     let previo = std.sys.Fs.read_text(ruta) catch {
         std.sys.IoError { kind, .. } => {
-            if !(kind is .NotFound) { fail cliente.motor.Fallo { mensaje: "No se pudo leer $ruta: ${kind.message()}" } }
+            if !(kind is .NotFound) { fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudo leer {0}: {1}", [ruta.clone(), cliente.idioma.sistema(kind)]) } }
             ""
         }
-        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" }
+        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("{0} está dañado", [ruta.clone()]) }
     }
     // Si ya existe, no hay nada que hacer; si falla por otra causa, lo dirá la escritura.
     let _ = try std.sys.Fs.create_dir_mode("$casa/.ssh", 448)
     let salto = if previo.is_empty() || previo.ends_with("\n") { "" } else { "\n" }
     std.sys.Fs.write_atomic(ruta, std.bytes.of_str("$previo$salto${h.lineas}")) catch {
-        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudo escribir $ruta: ${kind.message()}" }
+        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudo escribir {0}: {1}", [ruta.clone(), cliente.idioma.sistema(kind)]) }
     }
 }
 
-// Ayudante: KWallet y la red pueden tardar. Otro proceso espera por la ventana.
+// Ayudante: el llavero y la red pueden tardar. Otro proceso espera por la ventana.
 
 /// Lo que se le pide al ayudante. Viaja por su entrada estándar.
 @derive(std.Json)
@@ -380,7 +380,7 @@ pub fn atender(texto: str) -> str needs { std.sys.Process, cliente.sistema.Nativ
         // Un aviso que no sale no merece interrumpir a nadie.
         // En macOS el texto va como argumento, nunca dentro del guion.
         if cliente.sistema.en_mac() { let _ = try ejecutar("/usr/bin/osascript", ["-e", "on run a", "-e", "display notification (item 1 of a) with title \"Artery\"", "-e", "end run", e.datos.nombre.clone()], "") }
-        if std.os.target() is .Linux { let _ = try ejecutar("notify-send", ["--app-name=Artery", "--", "Transferencias terminadas", e.datos.nombre.clone()], "") }
+        if std.os.target() is .Linux { let _ = try ejecutar("notify-send", ["--app-name=Artery", "--", e.secreto.clone(), e.datos.nombre.clone()], "") }
     } else if e.clase == "olvidar" {
         olvidar(e.datos.id) catch { cliente.motor.Fallo { mensaje } => r.error = mensaje }
     } else if e.clase == "papelera" {
@@ -449,5 +449,5 @@ pub fn a_la_papelera(ruta: str) needs { std.sys.Process } fails { cliente.motor.
         return
     }
     let o = ejecutar("gio", ["trash", "--", ruta.clone()], "") catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo usar la papelera" } }
-    if !bien(o) { fail cliente.motor.Fallo { mensaje: "No se pudo mover a la papelera: ${o.stderr.trim()}" } }
+    if !bien(o) { fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudo mover a la papelera: {0}", [o.stderr.trim()]) } }
 }

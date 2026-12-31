@@ -22,6 +22,8 @@ pub struct Ajustes {
     pub carpeta: str = ""
     pub ocultos: bool = false
     pub oscuro: bool = false
+    /// Código del idioma elegido. Vacío: el del sistema.
+    pub idioma: str = ""
     /// Carpetas de este equipo fijadas en la barra de lugares.
     pub lugares: Vec<str> = []
     /// Último programa usado con cada extensión.
@@ -83,18 +85,18 @@ pub fn cargar(casa: str) -> Ajustes needs { std.sys.Fs } fails { cliente.motor.F
     let texto = std.sys.Fs.read_text(ruta) catch {
         std.sys.IoError { kind, .. } => {
             if kind is .NotFound { return Ajustes {} }
-            fail cliente.motor.Fallo { mensaje: "No se pudieron leer los ajustes: ${kind.message()}. Se usan los de fábrica." }
+            fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudieron leer los ajustes: {0}. Se usan los de fábrica.", [cliente.idioma.sistema(kind)]) }
         }
-        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado. Se usan los ajustes de fábrica." }
+        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("{0} está dañado. Se usan los ajustes de fábrica.", [ruta.clone()]) }
     }
-    sanear(std.json.decode<Ajustes>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado. Se usan los ajustes de fábrica." } })
+    sanear(std.json.decode<Ajustes>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("{0} está dañado. Se usan los ajustes de fábrica.", [ruta.clone()]) } })
 }
 
 pub fn guardar(casa: str, a: Ajustes) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
-    std.sys.Fs.make_dir_all(cliente.servidores.carpeta_datos(casa)) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
+    std.sys.Fs.make_dir_all(cliente.servidores.carpeta_datos(casa)) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudieron guardar los ajustes: {0}", [cliente.idioma.sistema(kind)]) } }
     let ruta = archivo(casa)
     let previo: Option<str> = try std.sys.Fs.read_text(ruta)
     let sano = if previo is .Some(t) { (try std.json.decode<Ajustes>(t)) is .Ok(_) } else { false }
     if !sano { cliente.servidores.apartar(ruta)? }
-    std.sys.Fs.write_atomic(ruta, std.bytes.of_str(std.json.encode(a))) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
+    std.sys.Fs.write_atomic(ruta, std.bytes.of_str(std.json.encode(a))) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudieron guardar los ajustes: {0}", [cliente.idioma.sistema(kind)]) } }
 }

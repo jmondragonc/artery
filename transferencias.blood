@@ -122,9 +122,9 @@ pub fn resumen(tareas: Vec<Tarea>) -> str {
     }
     let en = pendientes(tareas)
     let s = ""
-    if en > 0 { s.push("$en en curso") }
-    if listas > 0 { s.push("${if s.is_empty() { "" } else { ", " }}$listas ${if listas == 1 { "lista" } else { "listas" }}") }
-    if fallos > 0 { s.push("${if s.is_empty() { "" } else { ", " }}$fallos con error") }
+    if en > 0 { s.push(cliente.idioma.m("{0} en curso|{0} en curso", ["$en"])) }
+    if listas > 0 { s.push("${if s.is_empty() { "" } else { ", " }}${cliente.idioma.m("{0} lista|{0} listas", ["$listas"])}") }
+    if fallos > 0 { s.push("${if s.is_empty() { "" } else { ", " }}${cliente.idioma.m("{0} con error|{0} con error", ["$fallos"])}") }
     s
 }
 

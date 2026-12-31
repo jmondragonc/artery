@@ -29,7 +29,7 @@ test "guardar, cargar y sanear" {
         let a = Ajustes { a_la_vez: 5, al_bajar: .Omitir, limite_subida: "2", oscuro: true }
         guardar("/casa", a)?
         assert cargar("/casa")? == a
-        std.sys.Fs.write_atomic("/casa/.config/artery/ajustes.json", std.bytes.of_str("{\"a_la_vez\":900}"))?
+        std.sys.Fs.write_atomic("${cliente.servidores.carpeta_datos("/casa")}/ajustes.json", std.bytes.of_str("{\"a_la_vez\":900}"))?
         assert cargar("/casa")?.a_la_vez == 10
     }
 }

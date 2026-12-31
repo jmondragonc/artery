@@ -140,3 +140,9 @@ uint64_t artery_idioma(uint8_t *sale, uint64_t caben) {
     free(w);
     return r;
 }
+
+void artery_mensaje(const uint8_t *texto, uint64_t texto_n) {
+    wchar_t *w = ancho(L"", texto, texto_n);
+    if (w) MessageBoxW(NULL, w, L"Artery", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    free(w);
+}

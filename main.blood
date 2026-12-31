@@ -110,7 +110,7 @@ priv fn encargar(mut s: Modelo, mut ayudas: Vec<Ayuda>, clase: str, g: cliente.s
     s.ayudas = ayudas.len_linear()
 }
 
-/// Abre un servidor. Si usa contraseña o frase de paso, primero la pide a KWallet.
+/// Abre un servidor. Si usa contraseña o frase de paso, primero la pide al llavero.
 priv fn abrir(e: Entorno, mut s: Modelo, id: str, mut c: Colas, mut ayudas: Vec<Ayuda>) needs { std.sys.Net, std.sys.Process } {
     cerrar(mut c.remoto)
     s.activo = id.clone()
@@ -228,7 +228,7 @@ priv fn atender_ayudas(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<
     let g = encargo.datos.clone()
     if encargo.clase == "avisar" { return }
     if encargo.clase == "olvidar" {
-        if !recado.error.is_empty() { s.aviso = "La contraseña de ${g.nombre} puede seguir en KWallet. ${recado.error}" }
+        if !recado.error.is_empty() { s.aviso = cliente.idioma.m("La contraseña de {0} puede seguir en el llavero del sistema. {1}", [g.nombre.clone(), cliente.idioma.clave(recado.error)]) }
         return
     }
     if encargo.clase == "recordar" {
@@ -614,7 +614,10 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
                 s.local.elegidos = []
             }
         }
-        .CerrarAviso => s.aviso = ""
+        .CerrarAviso => {
+            s.aviso = ""
+            s.nota = ""
+        }
         .Pista { de, texto, sitio } => s.pista = .Some(Pista { de, texto: move texto, sitio })
         // Al pasar de un botón a otro, la salida del primero puede llegar después de la entrada al segundo.
         .SinPista { de } => { if s.pista is .Some(p) { if p.de == de { s.pista = .None } } }
@@ -629,8 +632,10 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
         s.por_avisar = false
         let fallos: u64 = 0
         for t in s.tareas { if t.estado == .Fallo { fallos += 1 } }
-        let g = cliente.servidores.Guardado { nombre: if fallos == 0 { "Todo se copió bien." } else { "$fallos con error." } }
-        encargar(mut s, mut ayudas, "avisar", g, "") catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje }
+        let g = cliente.servidores.Guardado { nombre: s.idioma().x(if fallos == 0 { cliente.idioma.clave("Todo se copió bien.") } else { cliente.idioma.m("{0} transferencia con error.|{0} transferencias con error.", ["$fallos"]) }) }
+        let titulo = s.idioma().d("Transferencias terminadas")
+        if cliente.sistema.en_windows() { s.nota = g.nombre.clone() }
+        else { encargar(mut s, mut ayudas, "avisar", g, titulo) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje } }
     }
     let a = empujar(e, mut s.seguir, mut c.seguir)
     let b = empujar(e, mut s.operar, mut c.operar)
@@ -789,7 +794,10 @@ pub fn main() -> u8 {
         let casa = cliente.sistema.personal()
         let rclone = cliente.sistema.rclone(casa)
         let (hijo, sesion) = cliente.motor.arrancar(rclone) catch { cliente.motor.Fallo { mensaje } => {
-            std.sys.Stdio.eprintln(mensaje)
+            // Sin rclone no hay ventana: se dice en un mensaje del sistema.
+            let texto = cliente.idioma.cual("", cliente.idioma.del_sistema()).d(mensaje)
+            std.sys.Stdio.eprintln(texto)
+            cliente.sistema.Nativo.mensaje(texto)
             return 1
         } }
         defer (move hijo).abort()
@@ -802,6 +810,7 @@ pub fn main() -> u8 {
         let s = Modelo { tema: tema(ajustes), local: cliente.panel.Panel { ruta: cliente.ajustes.carpeta_inicial(ajustes, cliente.sistema.interna(casa)), ocultos: ajustes.ocultos }
             remoto: cliente.panel.Panel { ocultos: ajustes.ocultos }, aviso: problema }
         s.ajustes = move ajustes
+        s.sistema = cliente.idioma.del_sistema()
         s.casa = cliente.sistema.interna(casa)
         s.habituales = cliente.ajustes.carpetas_usuario(std.sys.Fs.read_text("$casa/.config/user-dirs.dirs") catch {
             std.sys.IoError { .. } => ""

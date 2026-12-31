@@ -106,7 +106,7 @@ fn transferir(mut s: Modelo, lado: Lado) {
     if entradas.is_empty() { return }
     let lugar = cliente.motor.ubicar(if lado == .Local { c } else { cliente.motor.este_equipo() }, destino.ruta)
     s.envio = .Some(Envio { origen: lado, ruta_origen: origen.ruta.clone(), ruta_destino: destino.ruta.clone(), entradas })
-    s.trabajo = "Revisando ${nombre_corto(destino.ruta)}…"
+    s.trabajo = cliente.idioma.m("Revisando {0}…", [nombre_corto(destino.ruta)])
     s.modo = .Normal
     s.operar.ordenes.push(Orden { motivo: .Comparar, metodo: "operations/list", json: cliente.motor.json_lugar(lugar) })
 }
@@ -254,7 +254,7 @@ fn seguir(mut s: Modelo, r: Respuesta) -> Option<Lado> {
             if mismo && s.panel(lado).ruta == destino { .Some(lado) } else { .None }
         }
         .Limite => {
-            if !r.error.is_empty() { s.aviso = "No se pudo aplicar el límite de velocidad. ${r.error}" }
+            if !r.error.is_empty() { s.aviso = cliente.idioma.m("No se pudo aplicar el límite de velocidad. {0}", [cliente.idioma.clave(r.error)]) }
             .None
         }
         _ => .None
@@ -291,7 +291,7 @@ priv fn crear_carpeta(mut s: Modelo, lado: Lado, nombre: str) -> bool needs { st
             return false
         }
         std.sys.Fs.create_dir(cliente.sistema.nativa(ruta)) catch { std.sys.IoError { kind, .. } => {
-            s.pega = "No se pudo crear: ${kind.message()}"
+            s.pega = cliente.idioma.m("No se pudo crear: {0}", [cliente.idioma.sistema(kind)])
             return false
         } }
         s.modo = .Normal
@@ -299,8 +299,8 @@ priv fn crear_carpeta(mut s: Modelo, lado: Lado, nombre: str) -> bool needs { st
     }
     let c = s.conexion.clone() ?? return false
     let l = cliente.motor.json_lugar(cliente.motor.ubicar(c, ruta))
-    s.despues = .Some(Orden { motivo: .Hecho { que: "crear $nombre" }, metodo: "operations/mkdir", json: l.clone() })
-    s.trabajo = "Creando $nombre…"
+    s.despues = .Some(Orden { motivo: .Hecho { que: "No se pudo crear {0}. {1}", nombre: nombre.clone() }, metodo: "operations/mkdir", json: l.clone() })
+    s.trabajo = cliente.idioma.m("Creando {0}…", [nombre.clone()])
     s.operar.ordenes.push(Orden { motivo: .VerNombre, metodo: "operations/stat", json: l })
     false
 }
@@ -320,7 +320,7 @@ priv fn renombrar(mut s: Modelo, lado: Lado, viejo: str, nombre: str) -> bool ne
             return false
         }
         std.sys.Fs.rename(cliente.sistema.nativa(de), cliente.sistema.nativa(a)) catch { std.sys.IoError { kind, .. } => {
-            s.pega = "No se pudo renombrar: ${kind.message()}"
+            s.pega = cliente.idioma.m("No se pudo renombrar: {0}", [cliente.idioma.sistema(kind)])
             return false
         } }
         s.modo = .Normal
@@ -331,13 +331,13 @@ priv fn renombrar(mut s: Modelo, lado: Lado, viejo: str, nombre: str) -> bool ne
     for x in p.entradas { if x.nombre == viejo { carpeta = x.carpeta } }
     let desde = cliente.motor.ubicar(c, de)
     let hasta = cliente.motor.ubicar(c, a)
-    let motivo: Motivo = .Hecho { que: "renombrar $viejo" }
+    let motivo: Motivo = .Hecho { que: "No se pudo renombrar {0}. {1}", nombre: viejo.clone() }
     s.despues = .Some(if carpeta {
         Orden { motivo, metodo: "sync/move", json: std.json.encode(MoverCarpetaRc { srcFs: cliente.motor.enraizar(c, de), dstFs: cliente.motor.enraizar(c, a) }) }
     } else {
         Orden { motivo, metodo: "operations/movefile", json: std.json.encode(MoverRc { srcFs: desde.servidor.clone(), srcRemote: desde.ruta.clone(), dstFs: hasta.servidor.clone(), dstRemote: hasta.ruta.clone() }) }
     })
-    s.trabajo = "Renombrando $viejo…"
+    s.trabajo = cliente.idioma.m("Renombrando {0}…", [viejo.clone()])
     s.operar.ordenes.push(Orden { motivo: .VerNombre, metodo: "operations/stat", json: cliente.motor.json_lugar(hasta) })
     false
 }
@@ -390,7 +390,7 @@ fn confirmar(mut s: Modelo) -> Option<Lado> needs { std.sys.Fs, std.sys.Process 
     }
 }
 
-priv fn avisar(mut s: Modelo, mensaje: str) { s.aviso = if s.aviso.is_empty() { mensaje.clone() } else { "${s.aviso}\n$mensaje" } }
+priv fn avisar(mut s: Modelo, mensaje: str) { s.aviso = if s.aviso.is_empty() { mensaje.clone() } else { "${cliente.idioma.clave(s.aviso)}\n${cliente.idioma.clave(mensaje)}" } }
 
 /// Aplica una respuesta del canal de operaciones. Devuelve `true` si cambió algo en el servidor.
 fn operado(mut s: Modelo, r: Respuesta) -> bool needs { std.sys.Fs } {
@@ -399,7 +399,7 @@ fn operado(mut s: Modelo, r: Respuesta) -> bool needs { std.sys.Fs } {
             s.trabajo = ""
             if !r.error.is_empty() {
                 s.envio = .None
-                avisar(mut s, "No se pudo revisar el destino. ${cliente.motor.explicar(r.error)}")
+                avisar(mut s, cliente.idioma.m("No se pudo revisar el destino. {0}", [cliente.motor.explicar(r.error)]))
                 return false
             }
             let hay = cliente.motor.entradas(r.datos) catch { cliente.motor.Fallo { mensaje } => {
@@ -445,12 +445,12 @@ fn operado(mut s: Modelo, r: Respuesta) -> bool needs { std.sys.Fs } {
             let c = s.conexion.clone() ?? return false
             if !r.error.is_empty() {
                 s.trabajo = ""
-                avisar(mut s, "No se borró nada. ${cliente.motor.explicar(r.error)}")
+                avisar(mut s, cliente.idioma.m("No se borró nada. {0}", [cliente.motor.explicar(r.error)]))
                 return false
             }
             let reales = cliente.motor.entradas(r.datos) catch { cliente.motor.Fallo { mensaje } => {
                 s.trabajo = ""
-                avisar(mut s, "No se borró nada. $mensaje")
+                avisar(mut s, cliente.idioma.m("No se borró nada. {0}", [cliente.idioma.clave(mensaje)]))
                 return false
             } }
             for x in elegidas {
@@ -461,11 +461,11 @@ fn operado(mut s: Modelo, r: Respuesta) -> bool needs { std.sys.Fs } {
                     carpeta = y.carpeta
                 } }
                 if !real && x.carpeta {
-                    avisar(mut s, "${x.nombre} es un enlace a otra carpeta. No se borró, para no tocar lo que hay dentro.")
+                    avisar(mut s, cliente.idioma.m("{0} es un enlace a otra carpeta. No se borró, para no tocar lo que hay dentro.", [x.nombre.clone()]))
                     continue
                 }
                 let l = cliente.motor.ubicar(if carpeta { sin_enlaces(c) } else { c.clone() }, cliente.panel.unir(ruta, x.nombre))
-                s.operar.ordenes.push(Orden { motivo: .Hecho { que: "borrar ${x.nombre}" }, metodo: if carpeta { "operations/purge" } else { "operations/deletefile" }, json: cliente.motor.json_lugar(l) })
+                s.operar.ordenes.push(Orden { motivo: .Hecho { que: "No se pudo borrar {0}. {1}", nombre: x.nombre.clone() }, metodo: if carpeta { "operations/purge" } else { "operations/deletefile" }, json: cliente.motor.json_lugar(l) })
             }
             if s.operar.ordenes.is_empty() { s.trabajo = "" }
             false
@@ -474,8 +474,8 @@ fn operado(mut s: Modelo, r: Respuesta) -> bool needs { std.sys.Fs } {
             vista_edicion(mut s, edicion, r.error, r.datos)
             false
         }
-        .Hecho { que } => {
-            if !r.error.is_empty() { avisar(mut s, "No se pudo $que. ${cliente.motor.explicar(r.error)}") }
+        .Hecho { que, nombre } => {
+            if !r.error.is_empty() { avisar(mut s, cliente.idioma.m(que, [nombre.clone(), cliente.motor.explicar(r.error)])) }
             if s.operar.ordenes.is_empty() { s.trabajo = "" }
             s.operar.ordenes.is_empty()
         }

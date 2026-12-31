@@ -1,0 +1,77 @@
+namespace cliente.idioma
+
+/// Cuántas veces aparece cada hueco en una frase.
+priv fn huecos(texto: str) -> Vec<bool> {
+    let r: Vec<bool> = []
+    for n in 0..5u64 { r.push(texto.contains("{$n}")) }
+    r
+}
+
+test "cada frase está en los siete idiomas, con los mismos datos" {
+    let formas: [u64; 7] = [2, 2, 2, 2, 2, 3, 1]
+    for k in 0..cliente.textos.TEXTOS.len() {
+        let clave = cliente.textos.TEXTOS[k][0]
+        for i in 0..7u64 {
+            let texto = cliente.textos.TEXTOS[k][i]
+            assert !texto.trim().is_empty()
+            let partes = texto.split("|")
+            assert partes.len() == (if clave.contains("|") { formas[i] } else { 1u64 })
+            for p in partes { assert huecos(p) == huecos(clave) }
+        }
+    }
+}
+
+test "ninguna frase está dos veces" {
+    for k in 0..cliente.textos.TEXTOS.len() {
+        for j in 0..k { assert cliente.textos.TEXTOS[k][0] != cliente.textos.TEXTOS[j][0] }
+    }
+}
+
+test "códigos de idioma" {
+    assert de_codigo("es_MX.UTF-8") == .Some(.Es)
+    assert de_codigo("pt-BR") == .Some(.Pt)
+    assert de_codigo("zh-Hans-CN") == .Some(.Zh)
+    assert de_codigo("DE") == .Some(.De)
+    assert de_codigo("C").is_none()
+    assert de_codigo("est").is_none()
+    assert de_codigo("").is_none()
+    assert cual("", "ja_JP") == .En
+    assert cual("fr", "es") == .Fr
+    assert cual("", "ru_RU.UTF-8") == .Ru
+}
+
+test "plurales" {
+    let f = "{0} elemento|{0} elementos"
+    assert Idioma.Es.x(m(f, ["1"])) == "1 elemento"
+    assert Idioma.Es.x(m(f, ["0"])) == "0 elementos"
+    assert Idioma.Fr.x(m(f, ["0"])) == "0 élément"
+    assert Idioma.Zh.x(m(f, ["7"])) == "7 项"
+    assert Idioma.Ru.x(m(f, ["1"])) == "1 объект"
+    assert Idioma.Ru.x(m(f, ["3"])) == "3 объекта"
+    assert Idioma.Ru.x(m(f, ["11"])) == "11 объектов"
+    assert Idioma.Ru.x(m(f, ["12"])) == "12 объектов"
+    assert Idioma.Ru.x(m(f, ["21"])) == "21 объект"
+    assert Idioma.Ru.x(m(f, ["112"])) == "112 объектов"
+}
+
+test "los datos no se traducen ni se vuelven a sustituir" {
+    assert Idioma.En.x(m("Abrir {0}", ["{0} Nombre|x"])) == "Open {0} Nombre|x"
+    assert Idioma.En.x("Nombre") == "Nombre"
+    assert Idioma.En.d("Nombre") == "Name"
+    assert Idioma.En.d("a|b {0}") == "a|b {0}"
+}
+
+test "una frase puede llevar otra dentro" {
+    let dentro = m("No se pudo leer {0}: {1}", ["/a", sistema(.NotFound)])
+    assert Idioma.En.x(m("No se borró nada. {0}", [dentro])) == "Nothing was deleted. Could not read /a: it does not exist"
+    assert Idioma.De.d("${clave("Nombre")}\n${clave("Puerto")}") == "Name\nPort"
+}
+
+test "fechas y tamaños" {
+    assert Idioma.Es.fecha("2026-12-30T10:05:00Z") == "30/12/2026 10:05"
+    assert Idioma.En.fecha("2026-12-30T10:05:00Z") == "2026-12-30 10:05"
+    assert Idioma.De.fecha("2026-12-30T10:05:00Z") == "30.12.2026 10:05"
+    assert Idioma.Zh.fecha("") == ""
+    assert Idioma.En.x(cliente.panel.tamano(1500)) == "1.5 KB"
+    assert Idioma.Fr.x(cliente.panel.tamano(1500)) == "1,5 Ko"
+}

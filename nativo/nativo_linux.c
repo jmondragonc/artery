@@ -32,3 +32,5 @@ uint64_t artery_idioma(uint8_t *sale, uint64_t caben) {
     (void)sale; (void)caben;
     return 0;
 }
+
+void artery_mensaje(const uint8_t *texto, uint64_t texto_n) { (void)texto; (void)texto_n; }

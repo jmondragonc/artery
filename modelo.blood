@@ -153,7 +153,8 @@ pub enum Motivo {
     VerEdicion { edicion: u64 }
     /// La carpeta queda fijada al confirmar, aunque después se navegue a otra.
     VerBorrado { ruta: str }
-    Hecho { que: str }
+    /// `que` es la frase de error, con un hueco para `nombre` y otro para el motivo.
+    Hecho { que: str, nombre: str }
 }
 
 pub struct Orden { pub motivo: Motivo, pub metodo: str, pub json: str }
@@ -191,6 +192,10 @@ pub struct Modelo {
     pub editando: bool = false
     pub huella: Option<cliente.servidores.Huella> = .None
     pub aviso: str = ""
+    /// Buena noticia que se muestra en la ventana, donde el sistema no deja avisar.
+    pub nota: str = ""
+    /// Código del idioma del sistema.
+    pub sistema: str = ""
     pub ajustes: cliente.ajustes.Ajustes = cliente.ajustes.Ajustes {}
     /// Muestra los ajustes en lugar de los paneles.
     pub ajustando: bool = false
@@ -230,6 +235,8 @@ pub struct Modelo {
     pub guardando: bool = false
 }
 
+pub fn Modelo.idioma(s: Modelo) -> cliente.idioma.Idioma { cliente.idioma.cual(s.ajustes.idioma, s.sistema) }
+
 pub fn Modelo.abierto(s: Modelo) -> Option<cliente.servidores.Guardado> {
     for g in s.servidores { if g.id == s.activo { return .Some(g.clone()) } }
     .None
@@ -241,11 +248,11 @@ pub fn Modelo.panel(s: Modelo, lado: Lado) -> cliente.panel.Panel { if lado == .
 pub fn Modelo.lugares(s: Modelo, lado: Lado) -> Vec<cliente.panel.Miga> {
     let r: Vec<cliente.panel.Miga> = []
     if lado == .Local {
-        r.push(cliente.panel.Miga { texto: "Personal", ruta: s.casa.clone() })
+        r.push(cliente.panel.Miga { texto: cliente.idioma.clave("Personal"), ruta: s.casa.clone() })
         for x in s.habituales { r.push(cliente.panel.Miga { texto: nombre_corto(x), ruta: x.clone() }) }
     } else {
-        r.push(cliente.panel.Miga { texto: "Inicio", ruta: "" })
-        r.push(cliente.panel.Miga { texto: "Raíz", ruta: "/" })
+        r.push(cliente.panel.Miga { texto: cliente.idioma.clave("Inicio"), ruta: "" })
+        r.push(cliente.panel.Miga { texto: cliente.idioma.clave("Raíz"), ruta: "/" })
         if s.abierto() is .Some(g) { if !g.carpeta.is_empty() && g.carpeta != "/" { r.push(cliente.panel.Miga { texto: nombre_corto(g.carpeta), ruta: g.carpeta.clone() }) } }
     }
     for x in s.fijados(lado) { r.push(cliente.panel.Miga { texto: nombre_corto(x), ruta: x.clone() }) }

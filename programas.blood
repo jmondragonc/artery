@@ -30,15 +30,15 @@ priv fn listar_mac(casa: str, archivo: str) -> (Vec<Programa>, u64) needs { std.
     }
     todos.sort_by { a, b => std.text.ascii_lower_str(a.nombre).cmp(std.text.ascii_lower_str(b.nombre)) }
     if cliente.sistema.ejecutable(extension(archivo)) { return (todos, 0) }
-    let r: Vec<Programa> = [Programa { id: HABITUAL, nombre: "Programa habitual" }]
+    let r: Vec<Programa> = [Programa { id: HABITUAL, nombre: cliente.idioma.clave("Programa habitual") }]
     for p in todos { r.push(p.clone()) }
     (r, 1)
 }
 
 priv fn listar_windows(archivo: str) -> (Vec<Programa>, u64) {
-    let otro = Programa { id: PREGUNTAR, nombre: "Elegir en Windows…" }
+    let otro = Programa { id: PREGUNTAR, nombre: cliente.idioma.clave("Elegir en Windows…") }
     if cliente.sistema.ejecutable(extension(archivo)) { return ([otro], 1) }
-    ([Programa { id: HABITUAL, nombre: "Programa habitual" }, otro], 2)
+    ([Programa { id: HABITUAL, nombre: cliente.idioma.clave("Programa habitual") }, otro], 2)
 }
 
 /// Programa elegido la última vez para una extensión.
@@ -52,8 +52,8 @@ pub fn extension(nombre: str) -> str {
     if corte == 0 { "" } else { std.text.ascii_lower_str(nombre[corte + 1..nombre.len()].clone()) }
 }
 
-/// Lee un `.desktop`. `None` si no es un programa visible que acepte archivos.
-pub fn leer(id: str, texto: str) -> Option<Programa> {
+/// Lee un `.desktop`, con el nombre en `idioma` si lo trae. `None` si no es un programa visible que acepte archivos.
+pub fn leer(id: str, texto: str, idioma: str) -> Option<Programa> {
     let dentro = false
     let nombre = ""
     let traducido = ""
@@ -66,7 +66,10 @@ pub fn leer(id: str, texto: str) -> Option<Programa> {
         }
         if !dentro { continue }
         if l.starts_with("Name=") { nombre = l[5..l.len()].trim().clone() }
-        if l.starts_with("Name[es]=") { traducido = l[9..l.len()].trim().clone() }
+        let marca = "Name[$idioma]="
+        if l.starts_with(marca) { traducido = l[marca.len()..l.len()].trim().clone() }
+        // El chino y el portugués suelen venir con el país.
+        for otra in ["Name[zh_CN]=", "Name[pt_BR]="] { if l.starts_with(otra) && otra[5..7] == idioma { traducido = l[otra.len()..l.len()].trim().clone() } }
         if l.starts_with("Exec=") { abre = l.contains("%f") || l.contains("%F") || l.contains("%u") || l.contains("%U") }
         if l.starts_with("MimeType=") { for x in l[9..l.len()].clone().split(";") { if !x.trim().is_empty() { tipos.push(x.trim().clone()) } } }
         // Los de terminal necesitan una ventana que no todos los escritorios saben abrir.
@@ -114,7 +117,7 @@ priv fn carpetas(casa: str, datos: str) -> Vec<str> {
 }
 
 /// Programas instalados: primero los que declaran servir para este archivo.
-pub fn listar(casa: str, datos: str, archivo: str) -> (Vec<Programa>, u64) needs { std.sys.Fs } {
+pub fn listar(casa: str, datos: str, archivo: str, idioma: str) -> (Vec<Programa>, u64) needs { std.sys.Fs } {
     if cliente.sistema.en_mac() { return listar_mac(casa, archivo) }
     if cliente.sistema.en_windows() { return listar_windows(archivo) }
     let tabla = std.sys.Fs.read_text("/usr/share/mime/globs2") catch {
@@ -133,7 +136,7 @@ pub fn listar(casa: str, datos: str, archivo: str) -> (Vec<Programa>, u64) needs
                 std.sys.IoError { .. } => continue
                 std.Malformed { .. } => continue
             }
-            if leer(ruta, texto) is .Some(p) { todos.push(p) }
+            if leer(ruta, texto, idioma) is .Some(p) { todos.push(p) }
         }
     }
     todos.sort_by { a, b => std.text.ascii_lower_str(a.nombre).cmp(std.text.ascii_lower_str(b.nombre)) }
