@@ -1,0 +1,144 @@
+/// Lo que cambia entre Linux, macOS y Windows: rutas, carpetas, llavero, papelera y programas.
+namespace cliente.sistema
+
+/// Funciones de `nativo/`. Solo las usa el proceso ayudante.
+pub extern service Nativo {
+    fn secreto_leer(id: [u8], mut sale: [u8], mut largo: u64) -> i32 = "artery_secreto_leer"
+    fn secreto_guardar(id: [u8], nombre: [u8], clave: [u8]) -> i32 = "artery_secreto_guardar"
+    fn secreto_borrar(id: [u8]) -> i32 = "artery_secreto_borrar"
+    fn papelera(ruta: [u8]) -> i32 = "artery_papelera"
+    fn abrir_con(ruta: [u8], preguntar: i32) -> i32 = "artery_abrir_con"
+    fn idioma(mut sale: [u8]) -> u64 = "artery_idioma"
+}
+
+pub const BIEN: i32 = 0
+pub const NO_ESTA: i32 = 1
+
+pub fn en_windows() -> bool { std.os.target() is .Windows }
+pub fn en_mac() -> bool { std.os.target() is .MacOs }
+
+// Rutas. Dentro de la app son siempre como en Unix: en Windows, `C:\Users` es `/C:/Users`.
+
+priv fn con_unidad(ruta: str) -> bool {
+    if ruta.len() < 2 || ruta.byte(1) != ':' { return false }
+    let b = ruta.byte(0)
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+/// De `/C:/Users` a `C:/Users`. Deja igual lo que no lleva unidad.
+pub fn a_windows(ruta: str) -> str {
+    let r = if ruta.starts_with("/") && con_unidad(ruta[1..ruta.len()].clone()) { ruta[1..ruta.len()].clone() } else { ruta.clone() }
+    // `C:` a secas es la carpeta actual de esa unidad, no su raíz.
+    if r.len() == 2 && con_unidad(r) { "$r/" } else { r }
+}
+
+/// De `C:\Users` a `/C:/Users`.
+pub fn desde_windows(ruta: str) -> str {
+    let r = ruta.replace("\\", "/")
+    if con_unidad(r) { "/$r" } else { r }
+}
+
+/// Ruta para el sistema, a partir de una de la app.
+pub fn nativa(ruta: str) -> str { if en_windows() { a_windows(ruta) } else { ruta.clone() } }
+
+/// Ruta de la app, a partir de una del sistema.
+pub fn interna(ruta: str) -> str { if en_windows() { desde_windows(ruta) } else { ruta.clone() } }
+
+/// Carpeta personal, como la escribe el sistema pero con `/`.
+pub fn personal() -> str needs { std.sys.Env } {
+    if en_windows() { return (std.sys.Env.var_non_empty("USERPROFILE") ?? "C:/").replace("\\", "/") }
+    std.sys.Env.var_non_empty("HOME") ?? "/"
+}
+
+/// Carpeta que contiene la de datos de cada aplicación.
+pub fn base_datos(casa: str) -> str {
+    if en_windows() { return "$casa/AppData/Roaming" }
+    if en_mac() { "$casa/Library/Application Support" } else { "$casa/.config" }
+}
+
+/// Copias de trabajo de los archivos del servidor que se editan aquí.
+pub fn base_edicion(casa: str) -> str {
+    if en_windows() { return "$casa/AppData/Local/Artery/edicion" }
+    if en_mac() { "$casa/Library/Caches/Artery/edicion" } else { "$casa/.cache/artery/edicion" }
+}
+
+/// Unidades de disco de Windows. En los demás no hay.
+pub fn unidades() -> Vec<str> needs { std.sys.Fs } {
+    let r: Vec<str> = []
+    if !en_windows() { return r }
+    let letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for i in 0..letras.len() {
+        let u = "${letras[i..i + 1]}:"
+        if std.sys.Fs.exists("$u/") catch { std.sys.IoError { .. } => false } { r.push(u) }
+    }
+    r
+}
+
+/// Nombre con el que guardar aquí un archivo del servidor. Windows no admite cualquiera.
+pub fn nombre_windows(nombre: str) -> str {
+    let r = ""
+    for i in 0..nombre.len() {
+        let b = nombre.byte(i)
+        if b < 32 || (b < 128 && "\\/:*?\"<>|".contains(nombre_byte(b))) { r.push("_") } else if nombre.is_char_boundary(i) {
+            let fin = i + 1
+            while fin < nombre.len() && !nombre.is_char_boundary(fin) { fin += 1 }
+            r.push(nombre[i..fin])
+        }
+    }
+    // Windows quita los puntos y espacios finales, y reserva estos nombres con cualquier extensión.
+    if r.ends_with(".") || r.ends_with(" ") { r.push("_") }
+    let base = std.text.ascii_lower_str(r[0..(r.find(".") ?? r.len())].trim().clone())
+    let nombres: Vec<str> = ["con", "prn", "aux", "nul"]
+    let reservado = nombres.contains(base) || (base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")))
+    if reservado || r.is_empty() { "_$r" } else { r }
+}
+
+priv fn nombre_byte(b: u8) -> str { std.bytes.to_str([b]) ?? "_" }
+
+/// Nombre de la copia de trabajo de un archivo del servidor.
+pub fn nombre_local(nombre: str) -> str { if en_windows() { nombre_windows(nombre) } else { nombre.clone() } }
+
+/// Abrir estos archivos con su programa habitual los ejecutaría.
+pub fn ejecutable(extension: str) -> bool {
+    let lista: Vec<str> = ["exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msc", "scr", "pif", "cpl", "lnk", "reg", "url", "jar", "py", "pyw", "command", "tool", "terminal", "app", "pkg", "workflow", "scpt", "applescript", "inetloc", "fileloc", "webloc"]
+    lista.contains(extension)
+}
+
+/// Orden que arranca `rclone rcd` y lo termina si la app muere sin poder cerrarlo.
+/// Necesita la entrada estándar abierta en macOS: al cerrarse, `sh` lo termina.
+pub fn orden_rclone(rclone: str) -> std.sys.Command {
+    if en_windows() {
+        // Aquí se encarga el grupo del proceso, que Windows cierra con la app.
+        let o = std.sys.command(rclone)
+        o.args.push("rcd")
+        return o
+    }
+    if en_mac() {
+        let o = std.sys.command("/bin/sh")
+        o.args = ["-c", "\"$$0\" rcd & h=$$!; read -r _; kill \"$$h\"", rclone.clone()]
+        return o
+    }
+    let o = std.sys.command("/usr/bin/setpriv")
+    o.args = ["--pdeathsig", "TERM", rclone.clone(), "rcd"]
+    o
+}
+
+/// Archivo vacío del sistema.
+pub fn nada() -> str { if en_windows() { "NUL" } else { "/dev/null" } }
+
+/// Nombre del llavero de cada sistema, para los mensajes.
+pub fn llavero() -> str {
+    if en_windows() { return "el Administrador de credenciales" }
+    if en_mac() { "el Llavero" } else { "KWallet" }
+}
+
+/// Dónde buscar rclone: junto al ejecutable y, si no está, donde lo deja `instalar-dependencias.sh`.
+pub fn rclone(casa: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var_non_empty("CLIENTE_RCLONE") is .Some(r) { return r }
+    let yo = (std.sys.Process.self_path() catch { std.sys.IoError { .. } => "" }).replace("\\", "/")
+    let corte: u64 = 0
+    for i in 0..yo.len() { if yo.byte(i) == '/' { corte = i } }
+    let junto = "${yo[0..corte]}/${if en_windows() { "rclone.exe" } else { "rclone" }}"
+    if corte > 0 && (std.sys.Fs.exists(junto) catch { std.sys.IoError { .. } => false }) { return junto }
+    "$casa/.local/opt/rclone-1.76.1/rclone"
+}

@@ -26,3 +26,11 @@ test "el error de rclone llega con su texto" {
         .Err(Fallo { mensaje }) => assert mensaje == "knownhosts: key is unknown"
     }
 }
+
+test "en Windows la raíz es la unidad" {
+    let l = ubicar_windows(este_equipo(), "/C:/Users/Ana")
+    assert l.servidor.raiz == "C:/"
+    assert l.ruta == "Users/Ana"
+    assert ubicar_windows(este_equipo(), "/D:").servidor.raiz == "D:/"
+    assert ubicar_windows(este_equipo(), "C:/x").ruta == "x"
+}

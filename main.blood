@@ -7,12 +7,23 @@ pub struct Entorno {
     pub casa: str
     /// `XDG_DATA_DIRS`: dónde están los programas instalados.
     pub datos: str
+    /// Discos de Windows: lo que se ve en `/`.
+    pub unidades: Vec<str>
 }
 
 /// Pide la carpeta del panel. Sustituye a la petición anterior, si la había.
 priv fn pedir(e: Entorno, mut p: cliente.panel.Panel, servidor: cliente.motor.Servidor, mut cola: Vec<cliente.motor.Peticion>) needs { std.sys.Net } {
     p.error = ""
     p.atrasado = false
+    if servidor.tipo == "local" && p.ruta == "/" && !e.unidades.is_empty() {
+        cerrar(mut cola)
+        p.espera = .None
+        p.cargando = false
+        p.entradas = []
+        for u in e.unidades { p.entradas.push(cliente.motor.Entrada { nombre: u.clone(), bytes: -1i64, fecha: "", carpeta: true }) }
+        p.recalcular()
+        return
+    }
     let nueva = cliente.motor.listar(e.sesion, servidor, p.ruta) catch { cliente.motor.Fallo { mensaje } => {
         cerrar(mut cola)
         p.espera = .None
@@ -492,7 +503,7 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
         }
         .AbrirArchivo { lado, nombre } => {
             let programa = s.preferido(nombre)
-            let hay = !programa.is_empty() && (std.sys.Fs.exists(programa) catch { std.sys.IoError { .. } => false })
+            let hay = cliente.programas.sigue(programa, nombre)
             if hay { abrir_archivo(e, mut s, lado, nombre, programa) } else { elegir_programa(e, mut s, lado, nombre) }
         }
         .AbrirCon { lado, nombre } => elegir_programa(e, mut s, lado, nombre)
@@ -584,7 +595,7 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
             let nombre = v[0].nombre.clone()
             if v[0].carpeta { en_panel(e, mut s, lado, .Abrir { nombre }, mut c, mut ayudas) } else {
                 let programa = s.preferido(nombre)
-                let hay = !programa.is_empty() && (std.sys.Fs.exists(programa) catch { std.sys.IoError { .. } => false })
+                let hay = cliente.programas.sigue(programa, nombre)
                 if hay { abrir_archivo(e, mut s, lado, nombre, programa) } else { elegir_programa(e, mut s, lado, nombre) }
             }
         }
@@ -741,10 +752,12 @@ priv fn ventana(e: Entorno, mut s: Modelo, mut rclone: std.sys.IoChild) -> u8 ne
         { s, mut sh =>
             let spec = ui.app.WindowSpec { theme: if s.tema.is_dark() { .Dark } else { .Light }, ..ui.app.WindowSpec.standard(1240.0, 780.0) }
             sh.window_with(ui.app.MAIN, "Artery", spec)
-            if s.local.espera is .Some(fd) { sh.fd(fd, .Llego { lado: .Local }) }
-            if s.remoto.espera is .Some(fd) { sh.fd(fd, .Llego { lado: .Remoto }) }
-            if s.seguir.espera is .Some(fd) { sh.fd(fd, .Canal { operar: false }) }
-            if s.operar.espera is .Some(fd) { sh.fd(fd, .Canal { operar: true }) }
+            // En Windows la ventana no despierta con los datos: se pregunta a menudo.
+            let sondear = cliente.sistema.en_windows()
+            if s.local.espera is .Some(fd) { if sondear { sh.every("local", std.time.millis(30), .Llego { lado: .Local }) } else { sh.fd(fd, .Llego { lado: .Local }) } }
+            if s.remoto.espera is .Some(fd) { if sondear { sh.every("remoto", std.time.millis(30), .Llego { lado: .Remoto }) } else { sh.fd(fd, .Llego { lado: .Remoto }) } }
+            if s.seguir.espera is .Some(fd) { if sondear { sh.every("seguir", std.time.millis(30), .Canal { operar: false }) } else { sh.fd(fd, .Canal { operar: false }) } }
+            if s.operar.espera is .Some(fd) { if sondear { sh.every("operar", std.time.millis(30), .Canal { operar: true }) } else { sh.fd(fd, .Canal { operar: true }) } }
             if s.ayudas > 0 { sh.every("ayuda", std.time.millis(50), .Ayuda) }
             if cliente.transferencias.activas(s.tareas) > 0 || !s.ediciones.is_empty() { sh.every("latido", std.time.millis(400), .Latido) }
             // Con algo en marcha, la ventana despierta aunque rclone tarde: hay que vaciar su registro.
@@ -761,7 +774,7 @@ priv fn ventana(e: Entorno, mut s: Modelo, mut rclone: std.sys.IoChild) -> u8 ne
 }
 
 /// Proceso ayudante: lee un encargo, lo hace y escribe la respuesta.
-priv fn ayudar() -> u8 needs { std.sys.Stdio, std.sys.Process } {
+priv fn ayudar() -> u8 needs { std.sys.Stdio, std.sys.Process, cliente.sistema.Nativo } {
     let leido = std.sys.Stdio.read_all_bytes(65536) catch { std.sys.IoError { .. } => return 1 }
     let texto = leido.to_str() catch { std.Malformed { .. } => return 1 }
     std.sys.Stdio.write_out(std.bytes.of_str(cliente.servidores.atender(texto))) catch { std.sys.IoError { .. } => return 1 }
@@ -769,10 +782,12 @@ priv fn ayudar() -> u8 needs { std.sys.Stdio, std.sys.Process } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, cliente.sistema.Nativo } {
         if std.os.args().contains("--ayudante") { return ayudar() }
-        let casa = std.sys.Env.var_non_empty("HOME") ?? "/"
-        let rclone = std.sys.Env.var_non_empty("CLIENTE_RCLONE") ?? "$casa/.local/opt/rclone-1.76.1/rclone"
+        let args = std.os.args()
+        if args.len() == 3 && (args[1] == "--abrir" || args[1] == "--abrir-con") { return cliente.sistema.Nativo.abrir_con(args[2], if args[1] == "--abrir" { 0i32 } else { 1i32 }).to_u8() }
+        let casa = cliente.sistema.personal()
+        let rclone = cliente.sistema.rclone(casa)
         let (hijo, sesion) = cliente.motor.arrancar(rclone) catch { cliente.motor.Fallo { mensaje } => {
             std.sys.Stdio.eprintln(mensaje)
             return 1
@@ -784,18 +799,21 @@ pub fn main() -> u8 {
             problema = mensaje
             cliente.ajustes.Ajustes {}
         } }
-        let s = Modelo { tema: tema(ajustes), local: cliente.panel.Panel { ruta: cliente.ajustes.carpeta_inicial(ajustes, casa), ocultos: ajustes.ocultos }
+        let s = Modelo { tema: tema(ajustes), local: cliente.panel.Panel { ruta: cliente.ajustes.carpeta_inicial(ajustes, cliente.sistema.interna(casa)), ocultos: ajustes.ocultos }
             remoto: cliente.panel.Panel { ocultos: ajustes.ocultos }, aviso: problema }
         s.ajustes = move ajustes
-        s.casa = casa.clone()
+        s.casa = cliente.sistema.interna(casa)
         s.habituales = cliente.ajustes.carpetas_usuario(std.sys.Fs.read_text("$casa/.config/user-dirs.dirs") catch {
             std.sys.IoError { .. } => ""
             std.Malformed { .. } => ""
         }, casa)
+        if !(std.os.target() is .Linux) {
+            for x in ["Downloads", "Desktop", "Documents"] { if std.sys.Fs.exists("$casa/$x") catch { std.sys.IoError { .. } => false } { s.habituales.push(cliente.sistema.interna("$casa/$x")) } }
+        }
         s.servidores = cliente.servidores.cargar(casa) catch { cliente.motor.Fallo { mensaje } => {
             s.aviso = mensaje
             []
         } }
-        ventana(Entorno { sesion: move sesion, casa, datos: std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "" }, mut s, mut hijo)
+        ventana(Entorno { sesion: move sesion, unidades: cliente.sistema.unidades(), casa, datos: std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "" }, mut s, mut hijo)
     }
 }

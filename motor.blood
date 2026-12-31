@@ -114,15 +114,11 @@ pub fn arrancar(rclone: str) -> (std.sys.IoChild, Sesion) needs { std.sys.Proces
     entorno.push("RCLONE_RC_ADDR=127.0.0.1:0")
     entorno.push("RCLONE_RC_USER=$usuario")
     entorno.push("RCLONE_RC_PASS=$clave")
-    entorno.push("RCLONE_CONFIG=/dev/null")
-    // `setpriv` hace que el sistema termine rclone si la app muere sin poder cerrarlo.
-    let orden = std.sys.command("/usr/bin/setpriv")
-    orden.args.push("--pdeathsig")
-    orden.args.push("TERM")
-    orden.args.push(rclone.clone())
-    orden.args.push("rcd")
+    entorno.push("RCLONE_CONFIG=${cliente.sistema.nada()}")
+    let orden = cliente.sistema.orden_rclone(rclone)
     orden.env = .Some(move entorno)
-    let opciones = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    // En macOS la entrada queda abierta mientras viva la app: así se sabe cuándo muere.
+    let opciones = std.sys.SpawnOptions { stdin: if cliente.sistema.en_mac() { .Pipe } else { .Null }, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true }
     let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail Fallo { mensaje: "No se pudo iniciar rclone en $rclone" } }
     let salida = std.bytes.Bytes.new()
     for _ in 0..50 {
@@ -164,15 +160,28 @@ pub struct Lugar { pub servidor: Servidor, pub ruta: str }
 /// Sitúa `ruta` con raíz fija ("/" o la carpeta inicial), para que rclone reutilice la conexión.
 pub fn ubicar(servidor: Servidor, ruta: str) -> Lugar {
     let destino = servidor.clone()
+    if servidor.tipo == "local" && cliente.sistema.en_windows() { return ubicar_windows(destino, ruta) }
     let absoluta = ruta.starts_with("/")
     destino.raiz = if absoluta { "/" } else { "" }
     Lugar { servidor: destino, ruta: if absoluta { ruta[1..ruta.len()].clone() } else { ruta.clone() } }
 }
 
+/// En Windows la raíz fija es la unidad: `C:/`.
+pub fn ubicar_windows(servidor: Servidor, ruta: str) -> Lugar {
+    let destino = servidor.clone()
+    let r = cliente.sistema.a_windows(ruta)
+    if r.len() < 3 {
+        destino.raiz = r.clone()
+        return Lugar { servidor: destino, ruta: "" }
+    }
+    destino.raiz = r[0..3].clone()
+    Lugar { servidor: destino, ruta: r[3..r.len()].clone() }
+}
+
 /// Sitúa una carpeta como raíz. Lo piden las operaciones que recorren la carpeta entera.
 pub fn enraizar(servidor: Servidor, ruta: str) -> Servidor {
     let destino = servidor.clone()
-    destino.raiz = ruta.clone()
+    destino.raiz = if servidor.tipo == "local" { cliente.sistema.nativa(ruta) } else { ruta.clone() }
     destino
 }
 

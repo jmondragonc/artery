@@ -165,14 +165,14 @@ const APLICACION: str = "artery"
 /// Nombre provisional que tuvo. Puede haber datos guardados con él.
 const ANTES: [str; 2] = ["phoenix-ftp", "cliente-sftp"]
 
-pub fn carpeta_datos(casa: str) -> str { "$casa/.config/$APLICACION" }
+pub fn carpeta_datos(casa: str) -> str { "${cliente.sistema.base_datos(casa)}/${if cliente.sistema.en_windows() || cliente.sistema.en_mac() { "Artery" } else { APLICACION }}" }
 
 /// Trae los datos guardados con el nombre anterior. No toca nada si ya hay datos con el nuevo.
 pub fn mudar(casa: str) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     let nueva = carpeta_datos(casa)
     if std.sys.Fs.exists(nueva) catch { std.sys.IoError { .. } => true } { return }
     for quien in ANTES {
-        let vieja = "$casa/.config/$quien"
+        let vieja = "${cliente.sistema.base_datos(casa)}/$quien"
         if !(std.sys.Fs.exists(vieja) catch { std.sys.IoError { .. } => false }) { continue }
         std.sys.Fs.rename(vieja, nueva) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron traer tus servidores desde $vieja: ${kind.message()}" } }
         return
@@ -231,7 +231,11 @@ priv fn ejecutar(programa: str, args: Vec<str>, entrada: str) -> std.sys.Output 
 priv fn bien(o: std.sys.Output) -> bool { if o.status is .Code(code) { code == 0 } else { false } }
 
 /// Guarda la contraseña en KWallet. Viaja por la entrada estándar.
-pub fn recordar(id: str, nombre: str, contrasena: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+pub fn recordar(id: str, nombre: str, contrasena: str) needs { std.sys.Process, cliente.sistema.Nativo } fails { cliente.motor.Fallo } {
+    if !(std.os.target() is .Linux) {
+        if cliente.sistema.Nativo.secreto_guardar(id, nombre, contrasena) != cliente.sistema.BIEN { fail cliente.motor.Fallo { mensaje: "No se pudo guardar la contraseña en ${cliente.sistema.llavero()}." } }
+        return
+    }
     let o = ejecutar("secret-tool", ["store", "--label=Artery: $nombre", "aplicacion", APLICACION.clone(), "servidor", id.clone()], contrasena) catch {
         std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
     }
@@ -239,7 +243,15 @@ pub fn recordar(id: str, nombre: str, contrasena: str) needs { std.sys.Process }
 }
 
 /// Recupera la contraseña de KWallet.
-pub fn contrasena(id: str) -> str needs { std.sys.Process } fails { cliente.motor.Fallo } {
+pub fn contrasena(id: str) -> str needs { std.sys.Process, cliente.sistema.Nativo } fails { cliente.motor.Fallo } {
+    if !(std.os.target() is .Linux) {
+        let sitio = std.bytes.Bytes.zeroed(4096)
+        let largo: u64 = 0
+        let r = cliente.sistema.Nativo.secreto_leer(id, mut sitio.slice_mut(0, 4096), mut largo)
+        if r == cliente.sistema.NO_ESTA { fail cliente.motor.Fallo { mensaje: "No hay contraseña de este servidor en ${cliente.sistema.llavero()}. Edítalo y escríbela otra vez." } }
+        if r != cliente.sistema.BIEN { fail cliente.motor.Fallo { mensaje: "No se pudo leer la contraseña de ${cliente.sistema.llavero()}." } }
+        return std.bytes.to_str(sitio.view_of()[0..largo]) catch { std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo leer la contraseña de ${cliente.sistema.llavero()}." } }
+    }
     // Primero el nombre actual: una contraseña cambiada después de la mudanza está ahí.
     for quien in [APLICACION, ANTES[0], ANTES[1]] {
         let o = ejecutar("secret-tool", ["lookup", "aplicacion", quien.clone(), "servidor", id.clone()], "") catch {
@@ -251,7 +263,12 @@ pub fn contrasena(id: str) -> str needs { std.sys.Process } fails { cliente.moto
 }
 
 /// Borra la contraseña de KWallet. Que no exista no es un error.
-pub fn olvidar(id: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+pub fn olvidar(id: str) needs { std.sys.Process, cliente.sistema.Nativo } fails { cliente.motor.Fallo } {
+    if !(std.os.target() is .Linux) {
+        let r = cliente.sistema.Nativo.secreto_borrar(id)
+        if r != cliente.sistema.BIEN && r != cliente.sistema.NO_ESTA { fail cliente.motor.Fallo { mensaje: "No se pudo borrar la contraseña de ${cliente.sistema.llavero()}." } }
+        return
+    }
     for quien in [APLICACION, ANTES[0], ANTES[1]] {
         let _ = ejecutar("secret-tool", ["clear", "aplicacion", quien.clone(), "servidor", id.clone()], "") catch {
             std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
@@ -349,7 +366,7 @@ pub struct Recado {
 }
 
 /// Atiende un encargo. Lo ejecuta el proceso ayudante.
-pub fn atender(texto: str) -> str needs { std.sys.Process } {
+pub fn atender(texto: str) -> str needs { std.sys.Process, cliente.sistema.Nativo } {
     let e = std.json.decode<Encargo>(texto) catch { std.json.Bad { .. } => return std.json.encode(Recado { error: "Encargo no válido" }) }
     let r = Recado {}
     if e.clase == "leer" {
@@ -361,9 +378,13 @@ pub fn atender(texto: str) -> str needs { std.sys.Process } {
         recordar(e.datos.id, e.datos.nombre, e.secreto) catch { cliente.motor.Fallo { mensaje } => r.error = mensaje }
     } else if e.clase == "avisar" {
         // Un aviso que no sale no merece interrumpir a nadie.
-        let _ = try ejecutar("notify-send", ["--app-name=Artery", "--", "Transferencias terminadas", e.datos.nombre.clone()], "")
+        // En macOS el texto va como argumento, nunca dentro del guion.
+        if cliente.sistema.en_mac() { let _ = try ejecutar("/usr/bin/osascript", ["-e", "on run a", "-e", "display notification (item 1 of a) with title \"Artery\"", "-e", "end run", e.datos.nombre.clone()], "") }
+        if std.os.target() is .Linux { let _ = try ejecutar("notify-send", ["--app-name=Artery", "--", "Transferencias terminadas", e.datos.nombre.clone()], "") }
     } else if e.clase == "olvidar" {
         olvidar(e.datos.id) catch { cliente.motor.Fallo { mensaje } => r.error = mensaje }
+    } else if e.clase == "papelera" {
+        if cliente.sistema.Nativo.papelera(cliente.sistema.nativa(e.secreto)) != cliente.sistema.BIEN { r.error = "No se pudo mover a la papelera." }
     } else {
         r.huella = pedir_huella(e.datos) catch { cliente.motor.Fallo { mensaje } => {
             r.error = mensaje
@@ -373,9 +394,15 @@ pub fn atender(texto: str) -> str needs { std.sys.Process } {
     std.json.encode(r)
 }
 
+/// Ruta de este mismo programa. En Linux, la que sigue valiendo aunque se actualice con la app abierta.
+priv fn yo() -> str needs { std.sys.Process } {
+    if std.os.target() is .Linux { return "/proc/self/exe" }
+    std.sys.Process.self_path() catch { std.sys.IoError { .. } => "" }
+}
+
 /// Lanza el ayudante con su encargo, sin esperar.
 pub fn encargar(e: Encargo) -> std.sys.IoChild needs { std.sys.Process } fails { cliente.motor.Fallo } {
-    let orden = std.sys.command("/proc/self/exe")
+    let orden = std.sys.command(yo())
     orden.args.push("--ayudante")
     let opciones = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
     let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo iniciar el ayudante" } }
@@ -387,15 +414,40 @@ pub fn encargar(e: Encargo) -> std.sys.IoChild needs { std.sys.Process } fails {
     move hijo
 }
 
-/// Mueve a la papelera del escritorio.
-/// Abre un archivo con el programa de un `.desktop`, sin esperar a que se cierre.
+/// Abre un archivo con un programa, sin esperar a que se cierre. `programa` es un identificador de `programas.listar`.
 pub fn abrir_con(programa: str, ruta: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
-    // En otra sesión y sin nuestras tuberías: el programa debe seguir vivo aunque Artery se cierre.
-    let o = ejecutar("sh", ["-c", "exec setsid -w gio launch \"$$1\" \"$$2\" </dev/null >/dev/null 2>&1", "sh", programa.clone(), ruta.clone()], "") catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el programa" } }
+    if cliente.sistema.en_windows() {
+        // Suelto: el programa debe seguir vivo aunque Artery se cierre.
+        let orden = std.sys.command(yo())
+        orden.args = [if programa == cliente.programas.HABITUAL { "--abrir" } else { "--abrir-con" }, cliente.sistema.nativa(ruta)]
+        let opciones = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+        let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el programa" } }
+        match (move hijo).detach() {
+            .Ok(_) => {}
+            .Err(e) => {
+                let std.sys.IoDetachError { child, .. } = move e
+                (move child).abort()
+            }
+        }
+        return
+    }
+    // En Linux, en otra sesión y sin nuestras tuberías: el programa debe seguir vivo aunque Artery se cierre.
+    let quien = if cliente.sistema.en_mac() { "/usr/bin/open" } else { "sh" }
+    let args: Vec<str> = if !cliente.sistema.en_mac() { ["-c", "exec setsid -w gio launch \"$$1\" \"$$2\" </dev/null >/dev/null 2>&1", "sh", programa.clone(), ruta.clone()] }
+        else if programa == cliente.programas.HABITUAL { ["--", ruta.clone()] } else { ["-a", programa.clone(), "--", ruta.clone()] }
+    let o = ejecutar(quien, args, "") catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el programa" } }
     if !bien(o) { fail cliente.motor.Fallo { mensaje: "No se pudo abrir el archivo con ese programa. Prueba con otro." } }
 }
 
+/// Mueve a la papelera del escritorio.
 pub fn a_la_papelera(ruta: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    if !(std.os.target() is .Linux) {
+        let encargo = std.json.encode(Encargo { clase: "papelera", datos: Guardado {}, secreto: ruta.clone() })
+        let o = ejecutar(yo(), ["--ayudante"], encargo) catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo usar la papelera" } }
+        let r = std.json.decode<Recado>(o.stdout) catch { std.json.Bad { .. } => Recado { error: "No se pudo usar la papelera" } }
+        if !r.error.is_empty() { fail cliente.motor.Fallo { mensaje: r.error } }
+        return
+    }
     let o = ejecutar("gio", ["trash", "--", ruta.clone()], "") catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo usar la papelera" } }
     if !bien(o) { fail cliente.motor.Fallo { mensaje: "No se pudo mover a la papelera: ${o.stderr.trim()}" } }
 }

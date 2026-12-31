@@ -1,0 +1,25 @@
+namespace cliente.sistema
+
+test "las rutas de Windows van y vuelven" {
+    assert desde_windows("C:\\Users\\Ana") == "/C:/Users/Ana"
+    assert a_windows("/C:/Users/Ana") == "C:/Users/Ana"
+    assert a_windows("/C:") == "C:/"
+    assert a_windows("C:/x") == "C:/x"
+    assert a_windows("/var/www") == "/var/www"
+}
+
+test "un nombre del servidor no puede salir de la carpeta en Windows" {
+    assert nombre_windows("..\\..\\x.txt") == ".._.._x.txt"
+    assert nombre_windows("a:b?.txt") == "a_b_.txt"
+    assert nombre_windows("CON.txt") == "_CON.txt"
+    assert nombre_windows("com1") == "_com1"
+    assert nombre_windows("fin.") == "fin._"
+    assert nombre_windows("año 中文.txt") == "año 中文.txt"
+}
+
+test "lo que se ejecutaría al abrirlo se reconoce" {
+    assert ejecutable("js")
+    assert ejecutable("command")
+    assert !ejecutable("txt")
+    assert !ejecutable("")
+}

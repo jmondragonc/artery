@@ -1,0 +1,51 @@
+name: Instalar Blood
+description: Descarga Blood 0.0.28, comprueba su SHA-256 y prepara el entorno.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -qy --no-install-recommends clang-18 lld-18 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig1-dev fonts-dejavu-core mesa-vulkan-drivers libvulkan1
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+        echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
+        unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+        for h in webgpu.h wgpu.h; do sudo install -Dm644 "$(find "$RUNNER_TEMP/wgpu" -name $h | head -1)" /usr/local/include/webgpu/$h; done
+        sudo install -Dm755 "$(find "$RUNNER_TEMP/wgpu" -name libwgpu_native.so | head -1)" /usr/local/lib/libwgpu_native.so
+        sudo ldconfig
+        echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+        echo "BLOOD_CC=/usr/lib/llvm-18/bin/clang" >> "$GITHUB_ENV"
+    - if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = macOS ]; then
+          archivo=blood-0.0.28-macos-arm64.tar.gz
+          suma=67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+        else
+          archivo=blood-0.0.28-linux-x86_64.tar.gz
+          suma=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+        fi
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archivo"
+        echo "$suma  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/blood"
+        tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+        dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+        echo "BLOOD_DB=$RUNNER_TEMP/store" >> "$GITHUB_ENV"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\blood.zip"
+        curl.exe -fsSL --retry 3 -o $zip https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip
+        if ((Get-FileHash $zip).Hash -ne "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b") { throw "SHA-256 incorrecto" }
+        Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+        (Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+        "BLOOD_DB=$env:RUNNER_TEMP\store" >> $env:GITHUB_ENV
+        "BLOOD_CC=C:\Program Files\LLVM\bin\clang.exe" >> $env:GITHUB_ENV
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        # Solo las rutas del compilador; lo demás del entorno no debe cambiar.
+        cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+          if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCToolsInstallDir|WindowsSdkDir|WindowsSDKVersion)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV }
+          if ($_ -match '^Path=(.*)$') { $matches[1] -split ';' | Where-Object { $_ -like "$vs*" -or $_ -like '*Windows Kits*' } | ForEach-Object { $_ >> $env:GITHUB_PATH } }
+        }
+        "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH

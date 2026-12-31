@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+    branches: [main, auditoria-y-port]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: linux-x64, maquina: ubuntu-24.04, destino: "", salida: artery }
+          - { nombre: macos-arm64, maquina: macos-15, destino: "--target macos-arm64", salida: artery }
+          - { nombre: macos-x64, maquina: macos-15, destino: "--target macos-x64", salida: artery }
+          - { nombre: windows-x64, maquina: windows-2025, destino: "", salida: artery.exe }
+    name: ${{ matrix.nombre }}
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 25
+    steps:
+      # Sin esto, Windows cambia los finales de línea y dejan de coincidir los textos de las pruebas.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/blood
+      - name: Preparar
+        run: |
+          blood pkg fetch
+          blood load .
+      - name: Compilar
+        run: blood build cliente.main ${{ matrix.destino }} -o ${{ matrix.salida }}
+      # Los tests de Intel no pueden correr en una máquina ARM.
+      - name: Probar
+        if: ${{ !cancelled() && matrix.nombre != 'macos-x64' }}
+        run: blood test
+      - name: Sombreadores para Intel
+        if: matrix.nombre == 'macos-x64'
+        run: |
+          python3 scripts/parche-intel.py artery
+          codesign -f -s - artery
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artery-${{ matrix.nombre }}
+          path: ${{ matrix.salida }}
+          retention-days: 7

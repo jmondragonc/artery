@@ -12,3 +12,18 @@ test "una copia que no llega a rclone queda como fallida y libera su sitio" {
     assert s.tareas[0].estado == .Fallo
     assert s.tareas[0].error == "sin conexión"
 }
+
+test "al bajar, el disco decide si un nombre está ocupado" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.make_dir_all("/b")?
+        std.sys.Fs.write_atomic("/b/a.txt", std.bytes.of_str("x"))?
+        let s = Modelo { tema: poraui.theme.Theme.dark(), local: cliente.panel.Panel {}, conexion: .Some(cliente.motor.Servidor { equipo: "x" }) }
+        let a = cliente.motor.Entrada { nombre: "a.txt", bytes: 1i64, fecha: "", carpeta: false }
+        s.envio = .Some(Envio { origen: .Remoto, ruta_origen: "/r", ruta_destino: "/b", entradas: [a] })
+        // El listado llega vacío, como si el nombre se escribiera de otra forma.
+        assert !operado(mut s, Respuesta { motivo: .Comparar, error: "", datos: "HTTP/1.0 200 OK\r\n\r\n{\"list\":[]}" })
+        assert s.modo is .Conflicto
+        encolar(mut s, .Ambos)
+        assert s.tareas[0].nombre_destino == "a (2).txt"
+    }
+}

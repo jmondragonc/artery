@@ -111,16 +111,28 @@ fn transferir(mut s: Modelo, lado: Lado) {
     s.operar.ordenes.push(Orden { motivo: .Comparar, metodo: "operations/list", json: cliente.motor.json_lugar(lugar) })
 }
 
-fn encolar(mut s: Modelo, como: cliente.transferencias.Choque) {
+fn encolar(mut s: Modelo, como: cliente.transferencias.Choque) needs { std.sys.Fs } {
     let v = s.envio.clone() ?? return
     let c = s.conexion.clone() ?? return
     let ocupados = v.ocupados.clone()
+    // En macOS y Windows, `Foto` y `foto` del servidor caen en el mismo archivo de aquí.
+    let nuevos: Vec<str> = []
     for x in v.entradas {
+        let sube = v.origen == .Local
         let choca = v.choques.contains(x.nombre)
         if choca && como == .Omitir { continue }
-        let nombre = if choca && como == .Ambos { cliente.transferencias.nombre_libre(x.nombre, x.carpeta, ocupados) } else { x.nombre.clone() }
+        let repetido = !sube && !(std.os.target() is .Linux) && nuevos.contains(std.text.ascii_lower_str(x.nombre))
+        let nombre = x.nombre.clone()
+        if repetido || (choca && como == .Ambos) {
+            ocupados.push(nombre.clone())
+            nombre = cliente.transferencias.nombre_libre(x.nombre, x.carpeta, ocupados)
+            while !sube && !libre(cliente.panel.unir(v.ruta_destino, nombre)) {
+                ocupados.push(nombre.clone())
+                nombre = cliente.transferencias.nombre_libre(x.nombre, x.carpeta, ocupados)
+            }
+        }
         ocupados.push(nombre.clone())
-        let sube = v.origen == .Local
+        nuevos.push(std.text.ascii_lower_str(nombre))
         let equipo = cliente.motor.este_equipo()
         s.tareas.push(cliente.transferencias.Tarea { id: s.siguiente, nombre: x.nombre.clone(), carpeta: x.carpeta, sube
             origen: if sube { equipo.clone() } else { c.clone() }, ruta_origen: cliente.panel.unir(v.ruta_origen, x.nombre)
@@ -269,7 +281,7 @@ fn pedir_borrado(mut s: Modelo, lado: Lado) {
     if !s.panel(lado).elegidos.is_empty() { s.modo = .Borrado { lado } }
 }
 
-priv fn libre(ruta: str) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(ruta) catch { std.sys.IoError { .. } => true }) }
+priv fn libre(ruta: str) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(cliente.sistema.nativa(ruta)) catch { std.sys.IoError { .. } => true }) }
 
 priv fn crear_carpeta(mut s: Modelo, lado: Lado, nombre: str) -> bool needs { std.sys.Fs } {
     let ruta = cliente.panel.unir(s.panel(lado).ruta, nombre)
@@ -278,7 +290,7 @@ priv fn crear_carpeta(mut s: Modelo, lado: Lado, nombre: str) -> bool needs { st
             s.pega = "Ya existe algo con ese nombre."
             return false
         }
-        std.sys.Fs.create_dir(ruta) catch { std.sys.IoError { kind, .. } => {
+        std.sys.Fs.create_dir(cliente.sistema.nativa(ruta)) catch { std.sys.IoError { kind, .. } => {
             s.pega = "No se pudo crear: ${kind.message()}"
             return false
         } }
@@ -302,11 +314,12 @@ priv fn renombrar(mut s: Modelo, lado: Lado, viejo: str, nombre: str) -> bool ne
     let de = cliente.panel.unir(p.ruta, viejo)
     let a = cliente.panel.unir(p.ruta, nombre)
     if lado == .Local {
-        if !libre(a) {
+        let mismo = !(std.os.target() is .Linux) && std.text.ascii_lower_str(viejo) == std.text.ascii_lower_str(nombre)
+        if !mismo && !libre(a) {
             s.pega = "Ya existe algo con ese nombre."
             return false
         }
-        std.sys.Fs.rename(de, a) catch { std.sys.IoError { kind, .. } => {
+        std.sys.Fs.rename(cliente.sistema.nativa(de), cliente.sistema.nativa(a)) catch { std.sys.IoError { kind, .. } => {
             s.pega = "No se pudo renombrar: ${kind.message()}"
             return false
         } }
@@ -380,7 +393,7 @@ fn confirmar(mut s: Modelo) -> Option<Lado> needs { std.sys.Fs, std.sys.Process 
 priv fn avisar(mut s: Modelo, mensaje: str) { s.aviso = if s.aviso.is_empty() { mensaje.clone() } else { "${s.aviso}\n$mensaje" } }
 
 /// Aplica una respuesta del canal de operaciones. Devuelve `true` si cambió algo en el servidor.
-fn operado(mut s: Modelo, r: Respuesta) -> bool {
+fn operado(mut s: Modelo, r: Respuesta) -> bool needs { std.sys.Fs } {
     match r.motivo {
         .Comparar => {
             s.trabajo = ""
@@ -396,7 +409,9 @@ fn operado(mut s: Modelo, r: Respuesta) -> bool {
             } }
             let v = s.envio.clone() ?? return false
             for x in hay { v.ocupados.push(x.nombre.clone()) }
-            for x in v.entradas { if v.ocupados.contains(x.nombre) { v.choques.push(x.nombre.clone()) } }
+            // Al bajar se pregunta también al disco, que puede no distinguir mayúsculas ni formas de acentuar.
+            let baja = v.origen == .Remoto
+            for x in v.entradas { if v.ocupados.contains(x.nombre) || (baja && !libre(cliente.panel.unir(v.ruta_destino, x.nombre))) { v.choques.push(x.nombre.clone()) } }
             let limpio = v.choques.is_empty()
             s.envio = .Some(move v)
             if limpio {

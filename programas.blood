@@ -9,6 +9,38 @@ pub struct Programa {
     pub tipos: Vec<str> = []
 }
 
+/// El programa habitual del sistema para ese archivo. En macOS y Windows.
+pub const HABITUAL: str = "habitual"
+/// En Windows el propio sistema pregunta con cuál abrir.
+pub const PREGUNTAR: str = "preguntar"
+
+/// Indica si un programa elegido antes sigue sirviendo para este archivo.
+pub fn sigue(id: str, archivo: str) -> bool needs { std.sys.Fs } {
+    if id == HABITUAL { return !(std.os.target() is .Linux) && !cliente.sistema.ejecutable(extension(archivo)) }
+    if id.is_empty() || id == PREGUNTAR { return false }
+    std.sys.Fs.exists(id) catch { std.sys.IoError { .. } => false }
+}
+
+/// Aplicaciones de macOS. La primera opción es la habitual, salvo si abrir el archivo lo ejecutaría.
+priv fn listar_mac(casa: str, archivo: str) -> (Vec<Programa>, u64) needs { std.sys.Fs } {
+    let todos: Vec<Programa> = []
+    for c in ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "$casa/Applications"] {
+        let hay = std.sys.Fs.list(c) catch { std.sys.IoError { .. } => continue }
+        for x in hay { if x.name.ends_with(".app") { todos.push(Programa { id: "$c/${x.name}", nombre: x.name[0..x.name.len() - 4].clone() }) } }
+    }
+    todos.sort_by { a, b => std.text.ascii_lower_str(a.nombre).cmp(std.text.ascii_lower_str(b.nombre)) }
+    if cliente.sistema.ejecutable(extension(archivo)) { return (todos, 0) }
+    let r: Vec<Programa> = [Programa { id: HABITUAL, nombre: "Programa habitual" }]
+    for p in todos { r.push(p.clone()) }
+    (r, 1)
+}
+
+priv fn listar_windows(archivo: str) -> (Vec<Programa>, u64) {
+    let otro = Programa { id: PREGUNTAR, nombre: "Elegir en Windows…" }
+    if cliente.sistema.ejecutable(extension(archivo)) { return ([otro], 1) }
+    ([Programa { id: HABITUAL, nombre: "Programa habitual" }, otro], 2)
+}
+
 /// Programa elegido la última vez para una extensión.
 @derive(Eq, std.Json)
 pub struct Preferido { pub extension: str, pub programa: str }
@@ -83,6 +115,8 @@ priv fn carpetas(casa: str, datos: str) -> Vec<str> {
 
 /// Programas instalados: primero los que declaran servir para este archivo.
 pub fn listar(casa: str, datos: str, archivo: str) -> (Vec<Programa>, u64) needs { std.sys.Fs } {
+    if cliente.sistema.en_mac() { return listar_mac(casa, archivo) }
+    if cliente.sistema.en_windows() { return listar_windows(archivo) }
     let tabla = std.sys.Fs.read_text("/usr/share/mime/globs2") catch {
         std.sys.IoError { .. } => ""
         std.Malformed { .. } => ""

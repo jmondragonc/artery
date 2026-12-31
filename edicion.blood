@@ -53,7 +53,7 @@ pub struct Eleccion {
 @derive(std.Json)
 priv struct Hallado { item: Option<cliente.motor.Entrada> = .None }
 
-pub fn Edicion.archivo(x: Edicion) -> str { cliente.panel.unir(x.copia, x.nombre) }
+pub fn Edicion.archivo(x: Edicion) -> str { cliente.panel.unir(x.copia, cliente.sistema.nombre_local(x.nombre)) }
 
 /// Tiene cambios que todavía no llegaron al servidor.
 pub fn Edicion.debe(x: Edicion) -> bool { x.fase == .Comprobando || x.fase == .Subiendo || x.fase == .Parado || (x.fase == .Abierto && x.vista != x.igual) }
@@ -102,7 +102,7 @@ fn abrir_archivo(e: Entorno, mut s: Modelo, lado: Lado, nombre: str, programa: s
         s.aviso = "El sistema no dio números aleatorios"
         return
     } }
-    let base = "${e.casa}/.cache/artery/edicion"
+    let base = cliente.sistema.base_edicion(e.casa)
     let copia = "$base/${std.enc.hex_str(azar.view_of())}"
     // Solo para esta cuenta: puede ser un archivo con contraseñas.
     std.sys.Fs.make_dir_all(base) catch { std.sys.IoError { .. } => {} }
@@ -180,7 +180,7 @@ priv fn copiar(mut s: Modelo, i: u64, sube: bool) {
     let lejos = cliente.panel.unir(x.carpeta, x.nombre)
     s.tareas.push(cliente.transferencias.Tarea { id, nombre: x.nombre.clone(), carpeta: false, sube
         origen: if sube { equipo.clone() } else { x.conexion.clone() }, ruta_origen: if sube { x.archivo() } else { lejos }
-        destino: if sube { x.conexion.clone() } else { equipo }, carpeta_destino: if sube { x.carpeta.clone() } else { x.copia.clone() }, nombre_destino: x.nombre.clone()
+        destino: if sube { x.conexion.clone() } else { equipo }, carpeta_destino: if sube { x.carpeta.clone() } else { x.copia.clone() }, nombre_destino: if sube { x.nombre.clone() } else { cliente.sistema.nombre_local(x.nombre) }
         en_sitio: sube })
     s.ediciones[i].tarea = id
     lanzar(mut s)
