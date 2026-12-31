@@ -23,3 +23,20 @@ test "lo que se ejecutaría al abrirlo se reconoce" {
     assert !ejecutable("txt")
     assert !ejecutable("")
 }
+
+test "la orden de abrir un archivo a otro proceso se reconoce" {
+    let a = orden_abrir(["--abrir", "C:/a b.txt"])
+    assert a is .Some(_)
+    if a is .Some(o) {
+        assert o.ruta == "C:/a b.txt"
+        assert !o.preguntar
+    }
+    let b = orden_abrir(["--abrir-con", "C:/a.txt"])
+    assert b is .Some(_)
+    if b is .Some(o) {
+        assert o.ruta == "C:/a.txt"
+        assert o.preguntar
+    }
+    assert orden_abrir(["--abrir"]).is_none()
+    assert orden_abrir([]).is_none()
+}

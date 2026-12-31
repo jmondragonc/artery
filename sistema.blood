@@ -138,3 +138,11 @@ pub fn rclone(casa: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process
     if corte > 0 && (std.sys.Fs.exists(junto) catch { std.sys.IoError { .. } => false }) { return junto }
     "$casa/.local/opt/rclone-1.76.1/rclone"
 }
+
+pub struct OrdenAbrir { pub ruta: str, pub preguntar: bool }
+
+/// Lo que pide `servidores.abrir_con` a otro proceso de Artery. `std.os.args` no incluye el nombre del programa.
+pub fn orden_abrir(args: Vec<str>) -> Option<OrdenAbrir> {
+    if args.len() != 2 || (args[0] != "--abrir" && args[0] != "--abrir-con") { return .None }
+    .Some(OrdenAbrir { ruta: args[1].clone(), preguntar: args[0] == "--abrir-con" })
+}

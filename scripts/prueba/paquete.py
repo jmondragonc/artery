@@ -260,6 +260,10 @@ def main():
             ruta = esperar("abre para editar", copia)
             time.sleep(4)
             foto(f"3-{nombre}-editor")
+            # Que se abra el editor, y no otra cosa.
+            lista = orden("tasklist") if WIN else orden("ps", "-axo", "command")
+            editor = "notepad.exe" if WIN else "TextEdit.app"
+            esperar(f"abre {editor}", lambda: editor.lower() in lista.lower(), 1)
             escribir(ruta, "editado\n")
             esperar("sube lo editado", lambda: leer(os.path.join(raiz, "editar.txt")) == "editado\n")
             subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"] if WIN else ["killall", "TextEdit"], capture_output=True)
