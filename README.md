@@ -40,3 +40,7 @@ La app usa además `secret-tool`, `gio`, `notify-send` y `ssh-keyscan`.
 - `scripts/abrir.sh` compila si hace falta y abre la app con tus servidores.
 - `scripts/probar.sh` la abre con un servidor SFTP local desechable, sin tocar tus datos.
 - [`docs/estado.md`](docs/estado.md) explica los módulos, las decisiones y los límites conocidos.
+
+## Licencia
+
+[MIT](LICENSE).
