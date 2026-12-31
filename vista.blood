@@ -80,7 +80,9 @@ priv fn superior(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
     let idi = s.idioma()
     let visto = visto(s)
     let t = s.tema
-    v.row("superior", ui.Box { h: .Fixed(48.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)) }) }) { mut v =>
+    // En macOS, los botones de la ventana ocupan la esquina izquierda.
+    let margen: f32 = if cliente.sistema.en_mac() { 84.0 } else { 12.0 }
+    v.row("superior", ui.Box { h: .Fixed(48.0), gap: 8.0, align: .Center, pad: ui.Insets { left: margen, right: 12.0 }, style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)) }) }) { mut v =>
         if s.abierto() is .Some(g) {
             poraui.button(mut v, "servidores", idi.d("Desconectar"), t, poraui.Button { variant: .Outline, size: .Sm, icon: .Some(.Unplug) }, .Servidores)
             explicar(mut v, visto, idi.d("Cerrar la conexión y volver a la lista de servidores"))
@@ -722,6 +724,8 @@ priv fn atajos(s: cliente.Modelo, mut v: ui.View<cliente.Msg>, caben: u64) {
     v.key(.Right, ui.Mods { opt: true }, accion(lado, .Adelante))
     v.key(.Char { ch: 108 }, ctrl, .PedirRuta { lado })
     v.key(.Delete, ui.Mods {}, .PedirBorrado { lado })
+    // Los teclados de Mac no suelen tener Supr.
+    if cliente.sistema.en_mac() { v.key(.Backspace, ctrl, .PedirBorrado { lado }) }
     v.key(.F { n: 2 }, ui.Mods {}, .Renombrar { lado })
     v.key(.F { n: 5 }, ui.Mods {}, accion(lado, .Recargar))
     v.key(.Char { ch: 97 }, ctrl, .Todo)
@@ -763,7 +767,7 @@ priv fn limite(mut v: ui.View<cliente.Msg>, a: cliente.ajustes.Ajustes, sube: bo
         if sube { b.limite_subida = texto.clone() } else { b.limite_bajada = texto.clone() }
         .Ajustar { ajustes: b }
     }
-    v.text("unidad", "MB/s", v.style(letra(t.muted, 13.0, ui.FACE_REGULAR)))
+    v.text("unidad", idi.d("MB/s"), v.style(letra(t.muted, 13.0, ui.FACE_REGULAR)))
 }
 
 priv fn interruptor(mut v: ui.View<cliente.Msg>, clave: str, titulo: str, activo: bool, t: poraui.theme.Theme, move a: cliente.ajustes.Ajustes) {

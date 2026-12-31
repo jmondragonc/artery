@@ -146,3 +146,5 @@ void artery_mensaje(const uint8_t *texto, uint64_t texto_n) {
     if (w) MessageBoxW(NULL, w, L"Artery", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     free(w);
 }
+
+void artery_fuentes_chinas(void) {}

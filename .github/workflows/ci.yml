@@ -3,10 +3,12 @@ on:
   push:
     branches: [main, auditoria-y-port]
   pull_request:
+  # `release.yml` publica los mismos paquetes que se prueban aquí.
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   probar:
@@ -41,11 +43,68 @@ jobs:
         run: blood test
       - name: Sombreadores para Intel
         if: matrix.nombre == 'macos-x64'
-        run: |
-          python3 scripts/parche-intel.py artery
-          codesign -f -s - artery
+        run: python3 scripts/parche-intel.py artery
+      - name: Empaquetar para macOS
+        if: startsWith(matrix.nombre, 'macos')
+        run: scripts/empaquetar-macos.sh artery "${NOMBRE#macos-}" paquetes
+        env:
+          NOMBRE: ${{ matrix.nombre }}
+      - name: Empaquetar para Windows
+        if: matrix.nombre == 'windows-x64'
+        run: ./scripts/empaquetar-windows.ps1 artery.exe paquetes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.nombre != 'linux-x64'
         with:
-          name: artery-${{ matrix.nombre }}
-          path: ${{ matrix.salida }}
+          name: paquete-${{ matrix.nombre }}
+          path: paquetes
+          if-no-files-found: error
+          retention-days: 7
+
+  # Instala cada paquete en una máquina limpia y lo usa con ratón y teclado.
+  usar:
+    needs: probar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { paquete: macos-arm64, maquina: macos-15 }
+          - { paquete: macos-x64, maquina: macos-15-intel }
+          - { paquete: windows-x64, maquina: windows-2025 }
+    name: usar ${{ matrix.paquete }}
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquete-${{ matrix.paquete }}
+          path: paquetes
+      - name: Usar en macOS
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint /tmp/artery-dmg paquetes/*.dmg
+          cp -R /tmp/artery-dmg/Artery.app /Applications/
+          hdiutil detach -quiet /tmp/artery-dmg
+          codesign --verify --deep --strict /Applications/Artery.app
+          m=/Applications/Artery.app/Contents/MacOS
+          python3 scripts/prueba/paquete.py $m/artery $m/rclone capturas
+      - name: Usar en Windows
+        if: runner.os == 'Windows'
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $i = Start-Process -Wait -PassThru (Get-Item paquetes\*-setup.exe).FullName "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          if ($i.ExitCode -ne 0) { throw "El instalador falló: $($i.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Artery"
+          Expand-Archive (Get-Item paquetes\*-portable.zip).FullName portatil
+          foreach ($x in "artery.exe", "rclone.exe") { if ((Get-FileHash "$app\$x").Hash -ne (Get-FileHash "portatil\Artery\$x").Hash) { throw "$x no es igual en los dos paquetes" } }
+          python scripts\prueba\paquete.py "$app\artery.exe" "$app\rclone.exe" capturas
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $d = Start-Process -Wait -PassThru "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          if ($d.ExitCode -ne 0 -or (Test-Path "$app\artery.exe")) { throw "La desinstalación falló" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: capturas-${{ matrix.paquete }}
+          path: capturas
           retention-days: 7

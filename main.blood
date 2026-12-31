@@ -811,6 +811,7 @@ pub fn main() -> u8 {
             remoto: cliente.panel.Panel { ocultos: ajustes.ocultos }, aviso: problema }
         s.ajustes = move ajustes
         s.sistema = cliente.idioma.del_sistema()
+        if s.idioma() == .Zh { cliente.sistema.Nativo.fuentes_chinas() }
         s.casa = cliente.sistema.interna(casa)
         s.habituales = cliente.ajustes.carpetas_usuario(std.sys.Fs.read_text("$casa/.config/user-dirs.dirs") catch {
             std.sys.IoError { .. } => ""

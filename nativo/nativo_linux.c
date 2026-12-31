@@ -1,5 +1,7 @@
 // En Linux todo esto lo hacen programas del escritorio (`secret-tool`, `gio`). Aquí nada llega a llamarse.
+#define _POSIX_C_SOURCE 200809L
 #include "nativo.h"
+#include <stdlib.h>
 
 int32_t artery_secreto_leer(const uint8_t *id, uint64_t id_n, uint8_t *sale, uint64_t caben, uint64_t *largo) {
     (void)id; (void)id_n; (void)sale; (void)caben;
@@ -34,3 +36,6 @@ uint64_t artery_idioma(uint8_t *sale, uint64_t caben) {
 }
 
 void artery_mensaje(const uint8_t *texto, uint64_t texto_n) { (void)texto; (void)texto_n; }
+
+// El motor de texto no busca otra fuente cuando a la suya le faltan caracteres. fontconfig elige una con chino si se le pide aquí.
+void artery_fuentes_chinas(void) { setenv("FC_LANG", "zh-cn", 1); }

@@ -22,3 +22,5 @@ int32_t artery_abrir_con(const uint8_t *ruta, uint64_t ruta_n, int32_t preguntar
 uint64_t artery_idioma(uint8_t *sale, uint64_t caben);
 // Muestra un mensaje del sistema y espera a que se cierre.
 void artery_mensaje(const uint8_t *texto, uint64_t texto_n);
+// Elige fuentes con caracteres chinos. Hay que llamarla antes de abrir la ventana. Solo hace falta en Linux.
+void artery_fuentes_chinas(void);

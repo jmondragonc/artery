@@ -95,3 +95,5 @@ void artery_mensaje(const uint8_t *que, uint64_t que_n) {
         if (t) CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL, CFSTR("Artery"), (__bridge CFStringRef)t, NULL, NULL, NULL, NULL);
     }
 }
+
+void artery_fuentes_chinas(void) {}

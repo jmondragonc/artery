@@ -10,6 +10,7 @@ pub extern service Nativo {
     fn abrir_con(ruta: [u8], preguntar: i32) -> i32 = "artery_abrir_con"
     fn idioma(mut sale: [u8]) -> u64 = "artery_idioma"
     fn mensaje(texto: [u8]) = "artery_mensaje"
+    fn fuentes_chinas() = "artery_fuentes_chinas"
 }
 
 pub const BIEN: i32 = 0
