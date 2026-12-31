@@ -296,6 +296,18 @@ def main():
     except SystemExit:
         print(f"app: {app.pid}", *vivos, sep="\n")
         raise
+    if MAC or WIN:
+        # Para mirar a ojo que hay letras y no cuadros.
+        escribir(os.path.join(LOCAL, "中文 Привет ñ.txt"), "")
+        for i in ("zh", "ru", "de"):
+            escribir(os.path.join(DATOS, "ajustes.json"), json.dumps({"carpeta": "~/prueba-artery/local", "idioma": i}))
+            app = subprocess.Popen([EXE], env=entorno)
+            procesos.append(app)
+            esperar(f"se abre en {i}", lambda: marco(app.pid), 40)
+            time.sleep(3)
+            foto(f"5-idioma-{i}")
+            app.kill()
+            app.wait()
     print("Todo bien")
 
 
