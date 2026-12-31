@@ -1,11 +1,27 @@
-# Estado al 2026-12-30
+# Estado al 2026-12-31
 
 Contexto para retomar el proyecto en una sesión nueva. El plan completo está en `plan.md`.
 
 ## Pedido del usuario
-- Cliente de archivos remoto para Linux, parecido a Transmit de macOS. FileZilla y Dolphin no le gustan.
+- Cliente de archivos remoto para Linux, y desde el 2026-12-31 también para macOS y Windows, parecido a Transmit de macOS. FileZilla y Dolphin no le gustan.
 - Hecho en Blood con los componentes de PoraUI: https://github.com/Porabuild/PoraUI
 - Primero el plan (escrito y aprobado hasta la fase 5). Después, una propuesta de interfaz basada en PoraUI.
+
+## Sistemas e idiomas
+
+- `sistema.blood` reúne lo que cambia entre sistemas: rutas, carpetas, llavero, papelera y programas. Dentro de la app las rutas son siempre como en Unix; en Windows, `C:\Users` es `/C:/Users`. `nativa` e `interna` convierten.
+- `nativo/` tiene el código C y Objective-C: llavero, papelera, «Abrir con», idioma del sistema y mensaje de arranque.
+- `idioma.blood` traduce y `textos.blood` es el catálogo, con la frase en español como clave. Un módulo que no conoce el idioma crea la frase con `idioma.m`; la vista la traduce al mostrarla. Una frase nueva se añade al catálogo en los siete idiomas: `idioma_tests.blood` y `scripts/comprobar-textos.py` fallan si falta.
+- El motor de texto de Blood en Linux no busca otra fuente si a la suya le faltan caracteres. En chino, la app pide a fontconfig una que los tenga al arrancar; al cambiar a chino hay que reiniciarla. macOS y Windows no lo necesitan.
+- Mac Intel: la biblioteca de sombreadores de Blood 0.0.28 no dibuja texto en GPU AMD. `scripts/parche-intel.py` obliga a compilarlos al abrir. Revisarlo al actualizar Blood.
+- rclone termina con la app: `setpriv` en Linux, una entrada estándar que se cierra en macOS y un grupo de procesos en Windows.
+- En Windows, el fin de las transferencias se avisa dentro de la ventana.
+
+## Paquetes
+
+- `VERSION` manda. Una etiqueta `v*` ejecuta `release.yml`: compila, prueba y deja un borrador. Lo publica una persona.
+- `scripts/prueba/paquete.py` instala y usa cada paquete con ratón y teclado contra un SFTP y un FTPS desechables. Hace clic en posiciones fijas: si cambia la distribución de la ventana, hay que ajustarlo.
+- Sin firma de desarrollador, macOS y Windows avisan al abrir.
 
 ## Estado
 
@@ -56,6 +72,7 @@ Sin probar: tildes con el teclado físico, FTPS implícito, enlaces simbólicos 
 
 Límites:
 
+- Las traducciones no las ha revisado nadie que hable esos idiomas de nacimiento.
 - Un certificado FTPS propio se rechaza; no hay forma de aceptarlo desde la app.
 - Cambiaron dos puntos del plan: un servidor a la vez en lugar de pestañas, y el motor se prueba contra servidores reales en lugar de un `service` falso.
 

@@ -13,18 +13,19 @@ Cada punto dice cómo se sabe: **reproducido** en la app o con una prueba, o **l
 | Alta | Al pegar `sftp://ana:se@creta@equipo.com`, parte de la contraseña acababa en el campo del servidor y en disco. Con una `/` en la contraseña pasaba lo mismo con la carpeta. | Reproducido | Las credenciales acaban en la última `@`. |
 | Media | Si una orden no llegaba a rclone, la copia quedaba «activa» para siempre y ocupaba un sitio de la cola. | Leído; ahora con prueba | La copia pasa a fallida y se puede reintentar. Las operaciones que dependían de esa orden se descartan. |
 | Media | `Ctrl+L`, `Ctrl+N`, `Ctrl+A`, `Ctrl+Intro` y `Ctrl`+clic no hacían nada: respondían a la tecla Super. | Reproducido con `Ctrl+L`; los demás usan el mismo valor | Usan `cmd`, que es Ctrl en Linux y Windows, y Cmd en macOS. |
+| Media | `Ctrl+Intro` con una fila recién pulsada la abría en lugar de copiarla al otro panel. | Reproducido al probar los paquetes | La fila deja pasar los atajos con la tecla principal. |
 
 Límite del arreglo de direcciones: `ana:12/x@equipo` y `equipo:12/x@y` no se distinguen. Se trata siempre como contraseña, así que una dirección con puerto y una `@` en la carpeta hay que corregirla a mano.
 
-## Pendiente, necesario para macOS y Windows
+## Corregido al portar a macOS y Windows
 
-- **Mayúsculas en los nombres.** En esos sistemas `Foto.jpg` y `foto.jpg` son el mismo archivo, pero Artery los compara como distintos: al bajar uno, pisaría el otro sin preguntar. Leído.
-- **Nombres que envía el servidor.** En Windows, `\`, `..`, `:` y nombres como `CON` no se pueden usar tal cual en la copia de trabajo de una edición. Leído.
+- **Mayúsculas en los nombres.** En esos sistemas `Foto.jpg` y `foto.jpg` son el mismo archivo. Antes de bajar se mira el disco, no solo la lista, así que se pregunta. Leído; ahora con prueba.
+- **Nombres que envía el servidor.** En Windows, los nombres que no se pueden usar (`:`, `\`, `CON`…) se cambian en la copia de trabajo de una edición. Leído; ahora con prueba.
 
 ## Riesgos conocidos, sin cambio
 
 - **Reemplazar escribe dentro del archivo remoto** para conservar dueño y permisos. Si la subida se corta, el archivo remoto queda a medias. Leído.
-- **Ediciones sin subir al cerrar.** La copia se conserva en `~/.cache/artery/edicion`, pero la app no vuelve a ofrecerla. Leído.
+- **Ediciones sin subir al cerrar.** La copia se conserva en la carpeta de edición, pero la app no vuelve a ofrecerla. Leído.
 - **Conectar por SFTP espera a `ssh-keygen`** en el hilo de la ventana. Suele ser inmediato. Leído.
 - **`known_hosts` como enlace simbólico** se sustituye por un archivo normal al aprobar una huella. Leído.
 - **Borrar enlaces por FTP** no se ha probado.

@@ -2,45 +2,74 @@
 
 # Artery
 
-Cliente de archivos remoto para Linux: SFTP, FTP y FTPS en dos paneles, fácil de usar. Está hecho en [Blood](https://github.com/anomalyco/blood) con [PoraUI](https://github.com/Porabuild/PoraUI). [rclone](https://rclone.org) hace las transferencias.
+A two-pane SFTP, FTP and FTPS client for macOS, Windows and Linux. It is written in [Blood](https://github.com/anomalyco/blood) with [PoraUI](https://github.com/Porabuild/PoraUI). [rclone](https://rclone.org) does the transfers.
 
-## Qué hace
+## Features
 
-- Sube y baja archivos arrastrándolos entre tu equipo y el servidor, con varias copias a la vez.
-- Abre un archivo del servidor con cualquier programa instalado y lo sube cada vez que guardas.
-- Pregunta antes de sobrescribir y antes de borrar.
-- Guarda las contraseñas en el llavero del sistema, no en un archivo.
-- Comprueba la huella de cada servidor SFTP con tu `known_hosts`.
+- Drag files between your computer and the server, with several copies at a time.
+- Open a server file with any installed app. Artery uploads it every time you save.
+- Artery asks before it overwrites or deletes, unless you change that in Settings.
+- Passwords are stored in the system keychain: Keychain on macOS, Credential Manager on Windows, and the Secret Service (such as KWallet) on Linux.
+- The fingerprint of every SFTP server is checked against your `known_hosts`.
+- Available in English, Spanish, Brazilian Portuguese, French, German, Russian and Simplified Chinese. Artery follows the system language; you can pick another one in Settings.
 
-## Instalar
+## Install
 
-Es una primera versión, probada solo en Debian 13 con KDE y Wayland. Hay que compilarla.
+Download Artery from the [releases page](https://github.com/jmondragonc/artery/releases). rclone is included.
 
-1. Pon Blood 0.0.28 en `~/.local/opt/blood-0.0.28`.
-2. Pon rclone 1.76.1 en `~/.local/opt/rclone-1.76.1/rclone`. Para usar otra ruta, define `CLIENTE_RCLONE` al abrir la app.
-3. Instala las bibliotecas del sistema. Pide `sudo`:
+The packages are not signed with a developer certificate, so macOS and Windows show a warning the first time. You can check a download against `SHA256SUMS.txt`.
+
+### macOS 15 or later
+
+1. Download the `.dmg` for your Mac: `macos-arm64` for Apple silicon, `macos-x64` for Intel.
+2. Open it and drag Artery to Applications.
+3. Open Artery. macOS blocks it and offers no way to continue; close the message.
+4. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+
+### Windows 10 (1809) or later, 64-bit
+
+Run `Artery-…-windows-x64-setup.exe`. It installs for your account only and does not need administrator rights. If SmartScreen appears, click **More info > Run anyway**.
+
+To use Artery without installing it, extract `Artery-…-windows-x64-portable.zip` and open `artery.exe`. Settings are still stored in your user profile.
+
+### Linux
+
+There is no Linux package yet. Artery has been used on Debian 13 with KDE and Wayland, and you need to build it:
+
+1. Put Blood 0.0.28 in `~/.local/opt/blood-0.0.28`.
+2. Put rclone 1.76.1 in `~/.local/opt/rclone-1.76.1/rclone`. To use another path, set `CLIENTE_RCLONE` when you open the app.
+3. Install the system libraries. This asks for `sudo`:
 
    ```sh
    scripts/instalar-dependencias.sh
    ```
 
-4. Compila e instala para tu usuario:
+4. Build and install for your user:
 
    ```sh
    scripts/instalar.sh
    ```
 
-Artery aparece en el menú de aplicaciones. También se abre con `~/.local/bin/artery`.
+Artery also uses `secret-tool`, `gio`, `notify-send` and `ssh-keyscan`. For Chinese, install a font such as Noto Sans CJK and restart Artery after you change the language.
 
-La app usa además `secret-tool`, `gio`, `notify-send` y `ssh-keyscan`.
+## Known limits
 
-## Desarrollo
+- An FTPS server needs a certificate that your system trusts. Self-signed certificates are rejected.
+- Artery connects to one server at a time.
+- When you replace a file on the server, Artery writes into it to keep its owner and permissions. If the connection drops halfway, the file is left incomplete and you have to retry.
 
-- `blood test` ejecuta las pruebas.
-- `scripts/abrir.sh` compila si hace falta y abre la app con tus servidores.
-- `scripts/probar.sh` la abre con un servidor SFTP local desechable, sin tocar tus datos.
-- [`docs/estado.md`](docs/estado.md) explica los módulos, las decisiones y los límites conocidos.
+## Development
 
-## Licencia
+The code, its comments and the documents in `docs/` are in Spanish.
 
-[MIT](LICENSE).
+- `blood test` runs the tests.
+- `scripts/comprobar-textos.py` checks that every phrase is in the translation catalog, `textos.blood`.
+- `scripts/abrir.sh` builds the app if needed and opens it with your servers (Linux).
+- `scripts/probar.sh` opens it with a disposable local SFTP server and leaves your data alone (Linux).
+- [`docs/estado.md`](docs/estado.md) explains the modules and decisions, and [`docs/auditoria.md`](docs/auditoria.md) lists what the audit found.
+
+To release a version, update `VERSION`, write `docs/releases/v<version>.md` and push the tag `v<version>`. GitHub Actions builds the packages, uses each one against disposable servers and creates a draft release.
+
+## License
+
+[MIT](LICENSE). The licenses of the bundled software are in [`recursos/licencias`](recursos/licencias).

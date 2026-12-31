@@ -222,6 +222,8 @@ priv fn fila(mut v: ui.View<cliente.Msg>, visto: ui.Id, ix: u64, lado: cliente.L
                 }
                 .Cancel => if presa.is_some() { .Send(.Soltar { lado, dentro: false }) } else { .Pass }
                 .Key { key, .. } => {
+                    // Con la tecla principal son atajos de la ventana, como copiar al otro panel.
+                    if ev.mods.cmd { return .Pass }
                     if key == .Enter && !carpeta { return .Send(.AbrirArchivo { lado, nombre: nombre.clone() }) }
                     if key == .Enter { return .Send(accion(lado, .Abrir { nombre: nombre.clone() })) }
                     if key == .Space { return .Send(accion(lado, .Elegir { nombre: nombre.clone(), sumar: true })) }
