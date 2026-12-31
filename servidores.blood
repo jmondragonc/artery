@@ -42,20 +42,35 @@ pub fn leer_direccion(texto: str, actual: Guardado) -> Guardado {
         }
     }
     g.puerto = puerto_usual(g.protocolo)
+    // El usuario y la contraseña acaban en la última `@` que va seguida de un nombre de equipo.
+    let arroba = fin_credenciales(resto)
+    if arroba is .Some(i) {
+        // Una contraseña pegada en la dirección se descarta: no debe acabar en el archivo.
+        let quien = resto[0..i].clone()
+        g.usuario = quien[0..(quien.find(":") ?? quien.len())].clone()
+        resto = resto[i + 1..resto.len()].clone()
+    }
     let barra = resto.find("/") ?? resto.len()
     g.carpeta = if barra < resto.len() { cliente.panel.limpiar(resto[barra..resto.len()].clone()) } else { "" }
     resto = resto[0..barra].clone()
-    let arroba = resto.find("@") ?? resto.len()
-    if arroba < resto.len() {
-        // Una contraseña pegada en la dirección se descarta: no debe acabar en el archivo.
-        let quien = resto[0..arroba].clone()
-        g.usuario = quien[0..(quien.find(":") ?? quien.len())].clone()
-        resto = resto[arroba + 1..resto.len()].clone()
-    }
     let dos = resto.find(":") ?? resto.len()
     if dos < resto.len() { g.puerto = resto[dos + 1..resto.len()].clone() }
     g.equipo = resto[0..dos].clone()
     g
+}
+
+/// Dónde acaban `usuario:contraseña`. Sin contraseña, una `@` después de la primera barra es de la carpeta.
+/// Con contraseña manda la última: ante la duda, se pierde parte de la carpeta y no se guarda la contraseña.
+priv fn fin_credenciales(s: str) -> Option<u64> {
+    let r: Option<u64> = .None
+    let con_clave = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == ':' && r.is_none() { con_clave = true }
+        if b == '/' && !con_clave { break }
+        if b == '@' { r = .Some(i) }
+    }
+    r
 }
 
 /// Primer problema que impide guardar, o vacío.
@@ -177,11 +192,23 @@ pub fn cargar(casa: str) -> Vec<Guardado> needs { std.sys.Fs } fails { cliente.m
     std.json.decode<Vec<Guardado>>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" } }
 }
 
+/// Cambia de nombre un archivo que no se pudo leer, para no escribir encima. Si no existe, no hace nada.
+pub fn apartar(ruta: str) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    if !(std.sys.Fs.exists(ruta) catch { std.sys.IoError { .. } => true }) { return }
+    let n: u64 = 1
+    while std.sys.Fs.exists("$ruta.ilegible-$n") catch { std.sys.IoError { .. } => false } { n += 1 }
+    std.sys.Fs.rename(ruta, "$ruta.ilegible-$n") catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se guardó nada, para no perder $ruta, que no se puede leer: ${kind.message()}" } }
+}
+
 /// Guarda la lista completa de una vez, sin dejar archivos a medias.
 pub fn guardar(casa: str, lista: Vec<Guardado>) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     let carpeta = carpeta_datos(casa)
     std.sys.Fs.make_dir_all(carpeta) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudo crear $carpeta: ${kind.message()}" } }
-    std.sys.Fs.write_atomic("$carpeta/servidores.json", std.bytes.of_str(std.json.encode(lista))) catch {
+    let ruta = "$carpeta/servidores.json"
+    let previo: Option<str> = try std.sys.Fs.read_text(ruta)
+    let sano = if previo is .Some(t) { (try std.json.decode<Vec<Guardado>>(t)) is .Ok(_) } else { false }
+    if !sano { apartar(ruta)? }
+    std.sys.Fs.write_atomic(ruta, std.bytes.of_str(std.json.encode(lista))) catch {
         std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los servidores: ${kind.message()}" }
     }
 }

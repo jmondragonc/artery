@@ -350,7 +350,7 @@ priv fn ocupada(mut s: Modelo) -> bool {
 }
 
 priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayuda>, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random } {
-    let de_fondo = msg is .Latido || msg is .Ayuda || msg is .Canal { .. } || msg is .Llego { .. }
+    let de_fondo = msg is .Latido || msg is .Registro || msg is .Ayuda || msg is .Canal { .. } || msg is .Llego { .. }
     let de_pista = msg is .Pista { .. } || msg is .SinPista { .. }
     if !de_fondo && !de_pista {
         s.pista = .None
@@ -557,6 +557,7 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
             s.menu = .Some(Menu { lado, x, y })
         }
         .CerrarMenu => {}
+        .Registro => {}
         .MenuTexto { campo, valor, secreto } => s.menu_texto = .Some(MenuTexto { campo, valor: move valor, secreto })
         .HacerTexto { orden } => {
             cmds.focus(orden.campo)
@@ -622,11 +623,20 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
     }
     let a = empujar(e, mut s.seguir, mut c.seguir)
     let b = empujar(e, mut s.operar, mut c.operar)
-    if !a.is_empty() || !b.is_empty() {
-        s.aviso = "$a$b"
+    if !a.is_empty() { orden_perdida(mut s, a) }
+    if !b.is_empty() {
+        s.aviso = b
         s.trabajo = ""
+        // Lo que quedaba en la cola dependía de esta orden: no debe ejecutarse más tarde.
+        s.operar.ordenes = []
+        s.despues = .None
+        s.borrados = []
+        s.envio = .None
     }
 }
+
+/// Indica si rclone está atendiendo algo.
+priv fn en_marcha(s: Modelo) -> bool { s.local.espera.is_some() || s.remoto.espera.is_some() || s.seguir.espera.is_some() || s.operar.espera.is_some() || cliente.transferencias.activas(s.tareas) > 0 }
 
 /// Indica si cerrar la ventana cortaría algo.
 fn a_medias(s: Modelo) -> bool { cliente.transferencias.pendientes(s.tareas) > 0 || !s.trabajo.is_empty() || !s.ediciones.is_empty() }
@@ -715,7 +725,7 @@ priv fn textos(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayuda>, 
     if seguir { r.wake_now() }
 }
 
-priv fn ventana(e: Entorno, mut s: Modelo) -> u8 needs { ui.WindowHost, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random } {
+priv fn ventana(e: Entorno, mut s: Modelo, mut rclone: std.sys.IoChild) -> u8 needs { ui.WindowHost, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let c = Colas { local: Vec.new_linear(), remoto: Vec.new_linear(), seguir: Vec.new_linear(), operar: Vec.new_linear() }
@@ -737,11 +747,16 @@ priv fn ventana(e: Entorno, mut s: Modelo) -> u8 needs { ui.WindowHost, std.sys.
             if s.operar.espera is .Some(fd) { sh.fd(fd, .Canal { operar: true }) }
             if s.ayudas > 0 { sh.every("ayuda", std.time.millis(50), .Ayuda) }
             if cliente.transferencias.activas(s.tareas) > 0 || !s.ediciones.is_empty() { sh.every("latido", std.time.millis(400), .Latido) }
+            // Con algo en marcha, la ventana despierta aunque rclone tarde: hay que vaciar su registro.
+            if en_marcha(s) { sh.every("registro", std.time.millis(250), .Registro) }
             if a_medias(s) { sh.on_close(.Cerrar) }
         },
         { _, s, mut v => cliente.vista.dibujar(s, mut v) },
         { mut s, move msg, mut cmds => actualizar(e, mut s, mut c, mut ayudas, move msg, mut cmds) }
-    ) { textos(e, mut s, mut c, mut ayudas, mut raton, mut r) }
+    ) {
+        cliente.motor.vaciar_registro(mut rclone)
+        textos(e, mut s, mut c, mut ayudas, mut raton, mut r)
+    }
     0
 }
 
@@ -781,6 +796,6 @@ pub fn main() -> u8 {
             s.aviso = mensaje
             []
         } }
-        ventana(Entorno { sesion: move sesion, casa, datos: std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "" }, mut s)
+        ventana(Entorno { sesion: move sesion, casa, datos: std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "" }, mut s, mut hijo)
     }
 }

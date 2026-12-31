@@ -205,7 +205,7 @@ priv fn fila(mut v: ui.View<cliente.Msg>, visto: ui.Id, ix: u64, lado: cliente.L
                     if button == .Right { return .Send(.Menu { lado, nombre: nombre.clone(), x, y }) }
                     if clicks >= 2 { return .Send(if carpeta { accion(lado, .Abrir { nombre: nombre.clone() }) } else { .AbrirArchivo { lado, nombre: nombre.clone() } }) }
                     if ev.mods.shift { return .Send(accion(lado, .Extender { nombre: nombre.clone() })) }
-                    if ev.mods.ctrl { return .Send(accion(lado, .Elegir { nombre: nombre.clone(), sumar: true })) }
+                    if ev.mods.cmd { return .Send(accion(lado, .Elegir { nombre: nombre.clone(), sumar: true })) }
                     .Send(.Tomar { lado, nombre: nombre.clone(), x, y })
                 }
                 .Move => {
@@ -692,7 +692,8 @@ priv fn eleccion(s: cliente.Modelo, x: cliente.Eleccion, mut v: ui.View<cliente.
 }
 
 priv fn atajos(s: cliente.Modelo, mut v: ui.View<cliente.Msg>, caben: u64) {
-    let ctrl = ui.Mods { ctrl: true }
+    // `cmd` es Ctrl en Linux y Windows, y Cmd en macOS.
+    let ctrl = ui.Mods { cmd: true }
     let lado = s.foco
     v.key(.Up, ui.Mods {}, .Mover { filas: -1i64, caben })
     v.key(.Down, ui.Mods {}, .Mover { filas: 1i64, caben })

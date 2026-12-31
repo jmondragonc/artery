@@ -92,5 +92,9 @@ pub fn cargar(casa: str) -> Ajustes needs { std.sys.Fs } fails { cliente.motor.F
 
 pub fn guardar(casa: str, a: Ajustes) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     std.sys.Fs.make_dir_all(cliente.servidores.carpeta_datos(casa)) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
-    std.sys.Fs.write_atomic(archivo(casa), std.bytes.of_str(std.json.encode(a))) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
+    let ruta = archivo(casa)
+    let previo: Option<str> = try std.sys.Fs.read_text(ruta)
+    let sano = if previo is .Some(t) { (try std.json.decode<Ajustes>(t)) is .Ok(_) } else { false }
+    if !sano { cliente.servidores.apartar(ruta)? }
+    std.sys.Fs.write_atomic(ruta, std.bytes.of_str(std.json.encode(a))) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
 }

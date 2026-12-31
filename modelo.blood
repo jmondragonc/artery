@@ -62,6 +62,8 @@ pub enum Msg {
     // Avisos de lo que corre en segundo plano
     Canal { operar: bool }
     Ayuda
+    /// Hay que vaciar la salida de errores de rclone.
+    Registro
     // Abrir con otro programa
     /// Abre con el programa de la última vez, o pregunta si no hay.
     AbrirArchivo { lado: Lado, nombre: str }

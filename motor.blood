@@ -138,6 +138,13 @@ pub fn arrancar(rclone: str) -> (std.sys.IoChild, Sesion) needs { std.sys.Proces
     fail Fallo { mensaje: "rclone no respondió en 5 segundos" }
 }
 
+/// Descarta lo que rclone haya escrito en su salida de errores.
+/// Si nadie la lee se llena, y rclone se queda parado a mitad de una copia.
+pub fn vaciar_registro(mut hijo: std.sys.IoChild) needs { std.sys.Process } {
+    let basura = std.bytes.Bytes.new()
+    let _ = try hijo.read_stderr_within(mut basura, 0)
+}
+
 priv fn pedir(s: Sesion, metodo: str, json: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(s.puerto), .None)?
     let largo = json.len()

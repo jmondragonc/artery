@@ -47,7 +47,10 @@ fn cerrar(mut cola: Vec<cliente.motor.Peticion>) needs { std.sys.Net } {
 fn empujar(e: Entorno, mut c: Canal, mut cola: Vec<cliente.motor.Peticion>) -> str needs { std.sys.Net } {
     if !cola.is_empty() || c.ordenes.is_empty() { return "" }
     let o = c.ordenes.remove(0) catch { std.NotFound { .. } => return "" }
-    let p = cliente.motor.enviar(e.sesion, o.metodo, o.json) catch { cliente.motor.Fallo { mensaje } => return mensaje }
+    let p = cliente.motor.enviar(e.sesion, o.metodo, o.json) catch { cliente.motor.Fallo { mensaje } => {
+        c.actual = o.motivo.clone()
+        return mensaje
+    } }
     c.actual = o.motivo.clone()
     c.espera = .Some(p.fd.borrow().raw_fd())
     cola.push_linear(move p)
@@ -159,6 +162,17 @@ fn latir(mut s: Modelo) {
             s.seguir.ordenes.push(Orden { motivo: .Cifras { tarea: id }, metodo: "core/stats", json: grupo })
             s.seguir.ordenes.push(Orden { motivo: .Estado { tarea: id }, metodo: "job/status", json: numero })
         }
+    }
+}
+
+/// Una orden de seguimiento no llegó a rclone. Si iba a iniciar una copia, esa copia falló.
+fn orden_perdida(mut s: Modelo, mensaje: str) {
+    s.aviso = mensaje.clone()
+    if s.seguir.actual is .Iniciar { tarea } {
+        let i = indice(s, tarea) ?? return
+        if s.tareas[i].estado != .Activa { return }
+        s.tareas[i].estado = .Fallo
+        s.tareas[i].error = mensaje.clone()
     }
 }
 

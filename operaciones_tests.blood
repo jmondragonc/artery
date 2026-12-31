@@ -1,0 +1,14 @@
+namespace cliente
+
+test "una copia que no llega a rclone queda como fallida y libera su sitio" {
+    let equipo = cliente.motor.este_equipo()
+    let s = Modelo { tema: poraui.theme.Theme.dark(), local: cliente.panel.Panel {} }
+    s.tareas.push(cliente.transferencias.Tarea { id: 7, nombre: "a", carpeta: false, sube: true, origen: equipo.clone(), ruta_origen: "/a", destino: equipo, carpeta_destino: "/b", nombre_destino: "a" })
+    lanzar(mut s)
+    assert cliente.transferencias.activas(s.tareas) == 1
+    s.seguir.actual = .Iniciar { tarea: 7 }
+    orden_perdida(mut s, "sin conexión")
+    assert cliente.transferencias.activas(s.tareas) == 0
+    assert s.tareas[0].estado == .Fallo
+    assert s.tareas[0].error == "sin conexión"
+}

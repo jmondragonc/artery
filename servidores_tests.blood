@@ -116,3 +116,36 @@ test "los datos de Phoenix FTP pasan a Artery" {
         assert !std.sys.Fs.exists("/casa/.config/phoenix-ftp")?
     }
 }
+
+test "una contraseña con arroba o barra no llega a ningún campo" {
+    for d in ["sftp://ana:se@creta@equipo.com/web", "sftp://ana:se/creta@equipo.com/web", "sftp://ana:12/creta@equipo.com/web"] {
+        let g = leer_direccion(d, Guardado {})
+        assert g.usuario == "ana"
+        assert g.equipo == "equipo.com"
+        assert g.carpeta == "/web"
+        assert !std.json.encode(g).contains("creta")
+    }
+}
+
+test "una arroba en la carpeta no se toma por usuario" {
+    let g = leer_direccion("sftp://equipo.com/fotos@2024", Guardado { usuario: "ana" })
+    assert g.equipo == "equipo.com"
+    assert g.usuario == "ana"
+    assert g.carpeta == "/fotos@2024"
+}
+
+test "guardar aparta un archivo dañado en lugar de pisarlo" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.make_dir_all("/casa/.config/artery")?
+        for texto in ["[{roto", "otra cosa"] {
+            std.sys.Fs.write_atomic("/casa/.config/artery/servidores.json", std.bytes.of_str(texto))?
+            assert (try cargar("/casa")) is .Err(_)
+            guardar("/casa", [Guardado { id: "1" }])?
+            assert cargar("/casa")?.len() == 1
+        }
+        assert std.sys.Fs.read_text("/casa/.config/artery/servidores.json.ilegible-1")? == "[{roto"
+        assert std.sys.Fs.read_text("/casa/.config/artery/servidores.json.ilegible-2")? == "otra cosa"
+        guardar("/casa", [])?
+        assert !std.sys.Fs.exists("/casa/.config/artery/servidores.json.ilegible-3")?
+    }
+}
