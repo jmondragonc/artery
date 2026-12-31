@@ -1,0 +1,28 @@
+namespace cliente.motor
+
+test "el puerto solo se acepta cuando la línea está completa" {
+    assert puerto_anunciado("NOTICE: Serving remote control on http://127.0.0.1:43123/\n") == .Some(43123u16)
+    assert puerto_anunciado("NOTICE: Serving remote control on http://127.0.0.1:431") == .None
+    assert puerto_anunciado("otra cosa") == .None
+}
+
+test "el listado conserva tildes y pone las carpetas primero" {
+    let r = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"list\":[{\"Path\":\"señal.txt\",\"Name\":\"señal.txt\",\"Size\":2,\"MimeType\":\"text/plain\",\"ModTime\":\"2026-12-30T23:26:36-05:00\",\"IsDir\":false},{\"Path\":\"año nuevo\",\"Name\":\"año nuevo\",\"Size\":-1,\"MimeType\":\"inode/directory\",\"ModTime\":\"2026-12-30T23:26:36-05:00\",\"IsDir\":true}]}"
+    let l = entradas(r)?
+    assert l.len() == 2
+    assert l[0].nombre == "año nuevo"
+    assert l[0].carpeta
+    assert l[1].nombre == "señal.txt"
+}
+
+test "una carpeta vacía no es un error" {
+    assert entradas("HTTP/1.0 200 OK\r\n\r\n{\"list\":null}")?.len() == 0
+}
+
+test "el error de rclone llega con su texto" {
+    let r = try entradas("HTTP/1.0 500 Internal Server Error\r\n\r\n{\"error\":\"knownhosts: key is unknown\",\"status\":500}")
+    match r {
+        .Ok(_) => assert false
+        .Err(Fallo { mensaje }) => assert mensaje == "knownhosts: key is unknown"
+    }
+}

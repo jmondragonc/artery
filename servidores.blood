@@ -1,0 +1,374 @@
+/// Servidores guardados, sus contraseñas en KWallet y la huella de cada equipo.
+namespace cliente.servidores
+
+@derive(Copy, Eq, std.Json)
+pub enum Protocolo { Sftp, Ftp, Ftps }
+
+@derive(Copy, Eq, std.Json)
+pub enum Acceso { Clave, Agente, Contrasena }
+
+/// Lo que se guarda en disco. Nunca incluye la contraseña.
+@derive(Eq, std.Json)
+pub struct Guardado {
+    pub id: str = ""
+    pub nombre: str = ""
+    pub protocolo: Protocolo = .Sftp
+    pub equipo: str = ""
+    pub puerto: str = "22"
+    pub usuario: str = ""
+    pub carpeta: str = ""
+    pub acceso: Acceso = .Clave
+    pub archivo_clave: str = ""
+    /// La clave SSH tiene frase de paso, guardada en KWallet.
+    pub con_frase: bool = false
+    /// Carpetas fijadas en la barra de lugares.
+    pub lugares: Vec<str> = []
+}
+
+pub fn puerto_usual(p: Protocolo) -> str { if p == .Sftp { "22" } else { "21" } }
+
+/// Rellena los datos a partir de `protocolo://usuario@equipo:puerto/carpeta`. Conserva el usuario si falta.
+pub fn leer_direccion(texto: str, actual: Guardado) -> Guardado {
+    let g = actual.clone()
+    let resto = texto.trim().clone()
+    if resto.is_empty() { return g }
+    let prefijos = ["sftp://", "ftp://", "ftps://"]
+    let protocolos = [Protocolo.Sftp, .Ftp, .Ftps]
+    for i in 0..3u64 {
+        if resto.starts_with(prefijos[i]) {
+            g.protocolo = protocolos[i]
+            resto = resto[prefijos[i].len()..resto.len()].clone()
+            break
+        }
+    }
+    g.puerto = puerto_usual(g.protocolo)
+    let barra = resto.find("/") ?? resto.len()
+    g.carpeta = if barra < resto.len() { cliente.panel.limpiar(resto[barra..resto.len()].clone()) } else { "" }
+    resto = resto[0..barra].clone()
+    let arroba = resto.find("@") ?? resto.len()
+    if arroba < resto.len() {
+        // Una contraseña pegada en la dirección se descarta: no debe acabar en el archivo.
+        let quien = resto[0..arroba].clone()
+        g.usuario = quien[0..(quien.find(":") ?? quien.len())].clone()
+        resto = resto[arroba + 1..resto.len()].clone()
+    }
+    let dos = resto.find(":") ?? resto.len()
+    if dos < resto.len() { g.puerto = resto[dos + 1..resto.len()].clone() }
+    g.equipo = resto[0..dos].clone()
+    g
+}
+
+/// Primer problema que impide guardar, o vacío.
+pub fn revisar(g: Guardado) -> str {
+    let equipo = g.equipo.trim()
+    if equipo.is_empty() { return "Falta el servidor." }
+    // Un guion inicial se leería como opción en `ssh-keyscan`.
+    if equipo.starts_with("-") || equipo.contains(" ") || equipo.contains("/") || equipo.contains(",") { return "El nombre del servidor no es válido." }
+    if g.usuario.trim().is_empty() { return "Falta el usuario." }
+    let puerto = std.num.parse_u64(g.puerto.trim()) ?? 0
+    if puerto == 0 || puerto > 65535 { return "El puerto debe estar entre 1 y 65535." }
+    if g.protocolo == .Sftp && g.acceso == .Clave && g.archivo_clave.trim().is_empty() { return "Falta el archivo de clave." }
+    ""
+}
+
+/// Convierte lo guardado en una conexión para rclone. `clave` ya viene oscurecida.
+pub fn conexion(g: Guardado, casa: str, clave: str) -> cliente.motor.Servidor {
+    let base = cliente.motor.Servidor { tipo: "ftp", equipo: g.equipo.clone(), puerto: g.puerto.clone(), usuario: g.usuario.clone(), clave: clave.clone() }
+    if g.protocolo == .Ftp { return base }
+    if g.protocolo == .Ftps {
+        // Con TLS 1.3, vsftpd corta las subidas grandes (426). Con 1.2 funcionan.
+        base.sin_tls13 = "true"
+        // El puerto 990 es el de TLS desde el primer byte. Los demás lo negocian al empezar.
+        if g.puerto == "990" { base.tls_directo = "true" } else { base.tls = "true" }
+        return base
+    }
+    base.tipo = "sftp"
+    base.conocidos = "$casa/.ssh/known_hosts"
+    if g.acceso != .Contrasena { base.clave = "" }
+    if g.acceso == .Clave && g.con_frase { base.frase = clave.clone() }
+    if g.acceso == .Clave { base.archivo_clave = if g.archivo_clave.starts_with("~/") { "$casa${g.archivo_clave[1..g.archivo_clave.len()]}" } else { g.archivo_clave.clone() } }
+    base
+}
+
+/// Indica si la conexión usa contraseña. FTP no admite otra cosa.
+pub fn usa_contrasena(g: Guardado) -> bool { g.protocolo != .Sftp || g.acceso == .Contrasena }
+
+/// Indica si hay algo de este servidor en KWallet: contraseña o frase de paso.
+pub fn usa_secreto(g: Guardado) -> bool { usa_contrasena(g) || (g.acceso == .Clave && g.con_frase) }
+
+/// Aplica a `real` lo escrito sobre un campo que solo muestra puntos.
+/// Borrar vacía el campo: con puntos no se sabe qué carácter se quitó.
+pub fn escribir_oculta(real: str, visto: str) -> str {
+    let punto = "•"
+    let total = visto.len()
+    let antes: u64 = 0
+    while (antes + 1) * punto.len() <= total && visto[antes * punto.len()..total].starts_with(punto) { antes += 1 }
+    if antes * punto.len() == total && antes <= cuantos(real) { return if antes == cuantos(real) { real.clone() } else { "" } }
+    let desde = antes * punto.len()
+    let hasta = total
+    let despues: u64 = 0
+    while hasta >= desde + punto.len() && visto[desde..hasta].ends_with(punto) {
+        hasta -= punto.len()
+        despues += 1
+    }
+    let n = cuantos(real)
+    if antes + despues > n { return "" }
+    "${tramo(real, 0, antes)}${visto[desde..hasta]}${tramo(real, n - despues, n)}"
+}
+
+priv fn cuantos(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.is_char_boundary(i) { n += 1 } }
+    n
+}
+
+priv fn tramo(s: str, desde: u64, hasta: u64) -> str {
+    let n: u64 = 0
+    let a = s.len()
+    let b = s.len()
+    for i in 0..s.len() {
+        if s.is_char_boundary(i) {
+            if n == desde { a = i }
+            if n == hasta { b = i }
+            n += 1
+        }
+    }
+    if a >= b { "" } else { s[a..b].clone() }
+}
+
+/// Puntos para mostrar en lugar de la contraseña.
+pub fn puntos(real: str) -> str {
+    let s = ""
+    for _ in 0..cuantos(real) { s.push("•") }
+    s
+}
+
+// Archivo
+
+/// Nombre con el que la app guarda sus cosas.
+const APLICACION: str = "artery"
+/// Nombre provisional que tuvo. Puede haber datos guardados con él.
+const ANTES: [str; 2] = ["phoenix-ftp", "cliente-sftp"]
+
+pub fn carpeta_datos(casa: str) -> str { "$casa/.config/$APLICACION" }
+
+/// Trae los datos guardados con el nombre anterior. No toca nada si ya hay datos con el nuevo.
+pub fn mudar(casa: str) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let nueva = carpeta_datos(casa)
+    if std.sys.Fs.exists(nueva) catch { std.sys.IoError { .. } => true } { return }
+    for quien in ANTES {
+        let vieja = "$casa/.config/$quien"
+        if !(std.sys.Fs.exists(vieja) catch { std.sys.IoError { .. } => false }) { continue }
+        std.sys.Fs.rename(vieja, nueva) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron traer tus servidores desde $vieja: ${kind.message()}" } }
+        return
+    }
+}
+
+/// Lee los servidores guardados. Sin archivo todavía, la lista está vacía.
+pub fn cargar(casa: str) -> Vec<Guardado> needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let ruta = "${carpeta_datos(casa)}/servidores.json"
+    let texto = std.sys.Fs.read_text(ruta) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return [] }
+            fail cliente.motor.Fallo { mensaje: "No se pudo leer $ruta: ${kind.message()}" }
+        }
+        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" }
+    }
+    std.json.decode<Vec<Guardado>>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" } }
+}
+
+/// Guarda la lista completa de una vez, sin dejar archivos a medias.
+pub fn guardar(casa: str, lista: Vec<Guardado>) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let carpeta = carpeta_datos(casa)
+    std.sys.Fs.make_dir_all(carpeta) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudo crear $carpeta: ${kind.message()}" } }
+    std.sys.Fs.write_atomic("$carpeta/servidores.json", std.bytes.of_str(std.json.encode(lista))) catch {
+        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los servidores: ${kind.message()}" }
+    }
+}
+
+// Programas del sistema
+
+priv fn ejecutar(programa: str, args: Vec<str>, entrada: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let orden = std.sys.command(programa)
+    orden.args = args.clone()
+    orden.timeout_ns = 60000000000
+    let opciones = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let hijo = std.sys.spawn_io(orden, opciones)?
+    let escrito = try hijo.write_all(std.bytes.of_str(entrada))
+    hijo.close_stdin()
+    let salida = (move hijo).close()?
+    let _ = escrito?
+    salida
+}
+
+priv fn bien(o: std.sys.Output) -> bool { if o.status is .Code(code) { code == 0 } else { false } }
+
+/// Guarda la contraseña en KWallet. Viaja por la entrada estándar.
+pub fn recordar(id: str, nombre: str, contrasena: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    let o = ejecutar("secret-tool", ["store", "--label=Artery: $nombre", "aplicacion", APLICACION.clone(), "servidor", id.clone()], contrasena) catch {
+        std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
+    }
+    if !bien(o) { fail cliente.motor.Fallo { mensaje: "KWallet no guardó la contraseña" } }
+}
+
+/// Recupera la contraseña de KWallet.
+pub fn contrasena(id: str) -> str needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    // Primero el nombre actual: una contraseña cambiada después de la mudanza está ahí.
+    for quien in [APLICACION, ANTES[0], ANTES[1]] {
+        let o = ejecutar("secret-tool", ["lookup", "aplicacion", quien.clone(), "servidor", id.clone()], "") catch {
+            std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
+        }
+        if bien(o) && !o.stdout.is_empty() { return o.stdout }
+    }
+    fail cliente.motor.Fallo { mensaje: "KWallet no tiene la contraseña de este servidor. Edítalo y escríbela otra vez." }
+}
+
+/// Borra la contraseña de KWallet. Que no exista no es un error.
+pub fn olvidar(id: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    for quien in [APLICACION, ANTES[0], ANTES[1]] {
+        let _ = ejecutar("secret-tool", ["clear", "aplicacion", quien.clone(), "servidor", id.clone()], "") catch {
+            std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir KWallet" }
+        }
+    }
+}
+
+/// Clave pública que presenta un equipo desconocido, pendiente de que la persona la apruebe.
+@derive(Eq, std.Json)
+pub struct Huella { pub lineas: str, pub resumen: str }
+
+/// Tipos de clave que hay en unas líneas de `known_hosts`, en el formato de rclone.
+pub fn tipos_conocidos(lineas: str) -> str {
+    let r = ""
+    for l in lineas.lines() {
+        // `#` es un comentario y `@` marca claves revocadas o de una autoridad.
+        if l.is_empty() || l.starts_with("#") || l.starts_with("@") { continue }
+        let partes = l.split(" ")
+        if partes.len() < 3 { continue }
+        // Una clave RSA se guarda como `ssh-rsa`, pero firma con cualquiera de estos.
+        let tipo = if partes[1] == "ssh-rsa" { "rsa-sha2-512 rsa-sha2-256 ssh-rsa" } else { partes[1].clone() }
+        if " $r ".contains(" $tipo ") { continue }
+        if !r.is_empty() { r.push(" ") }
+        r.push(tipo)
+    }
+    r
+}
+
+/// Tipos de clave ya guardados para este equipo. Vacío si no se conoce.
+/// Un servidor tiene varias claves y `ssh` suele guardar solo una. Si rclone negocia otra,
+/// la comprobación falla como si el servidor hubiera cambiado.
+pub fn algoritmos(g: Guardado, casa: str) -> str needs { std.sys.Process } {
+    if g.protocolo != .Sftp { return "" }
+    let equipo = if g.puerto == "22" { g.equipo.clone() } else { "[${g.equipo}]:${g.puerto}" }
+    let o = ejecutar("ssh-keygen", ["-F", equipo, "-f", "$casa/.ssh/known_hosts"], "") catch { std.sys.IoError { .. } => return "" }
+    tipos_conocidos(o.stdout)
+}
+
+/// Pide su clave a un equipo. No la da por buena.
+pub fn pedir_huella(g: Guardado) -> Huella needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    let o = ejecutar("ssh-keyscan", ["-T", "5", "-p", g.puerto.clone(), g.equipo.clone()], "") catch {
+        std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo ejecutar ssh-keyscan" }
+    }
+    let lineas = ""
+    for l in o.stdout.lines() { if !l.is_empty() && !l.starts_with("#") { lineas.push("$l\n") } }
+    if lineas.is_empty() { fail cliente.motor.Fallo { mensaje: "El servidor no mostró su huella" } }
+    let h = ejecutar("ssh-keygen", ["-lf", "-"], lineas) catch {
+        std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo ejecutar ssh-keygen" }
+    }
+    if !bien(h) { fail cliente.motor.Fallo { mensaje: "No se pudo leer la huella del servidor" } }
+    let resumen = ""
+    for l in h.stdout.lines() {
+        let partes = l.split(" ")
+        if partes.len() >= 4 {
+            if !resumen.is_empty() { resumen.push("\n") }
+            resumen.push("${partes[1]} ${partes[partes.len() - 1]}")
+        }
+    }
+    Huella { lineas, resumen }
+}
+
+/// Agrega la clave aprobada a `~/.ssh/known_hosts`, igual que hace `ssh`.
+pub fn confiar(casa: str, h: Huella) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let ruta = "$casa/.ssh/known_hosts"
+    let previo = std.sys.Fs.read_text(ruta) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail cliente.motor.Fallo { mensaje: "No se pudo leer $ruta: ${kind.message()}" } }
+            ""
+        }
+        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado" }
+    }
+    // Si ya existe, no hay nada que hacer; si falla por otra causa, lo dirá la escritura.
+    let _ = try std.sys.Fs.create_dir_mode("$casa/.ssh", 448)
+    let salto = if previo.is_empty() || previo.ends_with("\n") { "" } else { "\n" }
+    std.sys.Fs.write_atomic(ruta, std.bytes.of_str("$previo$salto${h.lineas}")) catch {
+        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudo escribir $ruta: ${kind.message()}" }
+    }
+}
+
+// Ayudante: KWallet y la red pueden tardar. Otro proceso espera por la ventana.
+
+/// Lo que se le pide al ayudante. Viaja por su entrada estándar.
+@derive(std.Json)
+pub struct Encargo {
+    pub clase: str
+    pub datos: Guardado
+    pub secreto: str = ""
+}
+
+@derive(std.Json)
+pub struct Recado {
+    pub error: str = ""
+    pub secreto: str = ""
+    pub huella: Huella = Huella { lineas: "", resumen: "" }
+}
+
+/// Atiende un encargo. Lo ejecuta el proceso ayudante.
+pub fn atender(texto: str) -> str needs { std.sys.Process } {
+    let e = std.json.decode<Encargo>(texto) catch { std.json.Bad { .. } => return std.json.encode(Recado { error: "Encargo no válido" }) }
+    let r = Recado {}
+    if e.clase == "leer" {
+        r.secreto = contrasena(e.datos.id) catch { cliente.motor.Fallo { mensaje } => {
+            r.error = mensaje
+            ""
+        } }
+    } else if e.clase == "recordar" {
+        recordar(e.datos.id, e.datos.nombre, e.secreto) catch { cliente.motor.Fallo { mensaje } => r.error = mensaje }
+    } else if e.clase == "avisar" {
+        // Un aviso que no sale no merece interrumpir a nadie.
+        let _ = try ejecutar("notify-send", ["--app-name=Artery", "--", "Transferencias terminadas", e.datos.nombre.clone()], "")
+    } else if e.clase == "olvidar" {
+        olvidar(e.datos.id) catch { cliente.motor.Fallo { mensaje } => r.error = mensaje }
+    } else {
+        r.huella = pedir_huella(e.datos) catch { cliente.motor.Fallo { mensaje } => {
+            r.error = mensaje
+            Huella { lineas: "", resumen: "" }
+        } }
+    }
+    std.json.encode(r)
+}
+
+/// Lanza el ayudante con su encargo, sin esperar.
+pub fn encargar(e: Encargo) -> std.sys.IoChild needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    let orden = std.sys.command("/proc/self/exe")
+    orden.args.push("--ayudante")
+    let opciones = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo iniciar el ayudante" } }
+    hijo.write_all(std.bytes.of_str(std.json.encode(e))) catch { std.sys.IoError { .. } => {
+        (move hijo).abort()
+        fail cliente.motor.Fallo { mensaje: "No se pudo hablar con el ayudante" }
+    } }
+    hijo.close_stdin()
+    move hijo
+}
+
+/// Mueve a la papelera del escritorio.
+/// Abre un archivo con el programa de un `.desktop`, sin esperar a que se cierre.
+pub fn abrir_con(programa: str, ruta: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    // En otra sesión y sin nuestras tuberías: el programa debe seguir vivo aunque Artery se cierre.
+    let o = ejecutar("sh", ["-c", "exec setsid -w gio launch \"$$1\" \"$$2\" </dev/null >/dev/null 2>&1", "sh", programa.clone(), ruta.clone()], "") catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo abrir el programa" } }
+    if !bien(o) { fail cliente.motor.Fallo { mensaje: "No se pudo abrir el archivo con ese programa. Prueba con otro." } }
+}
+
+pub fn a_la_papelera(ruta: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    let o = ejecutar("gio", ["trash", "--", ruta.clone()], "") catch { std.sys.IoError { .. } => fail cliente.motor.Fallo { mensaje: "No se pudo usar la papelera" } }
+    if !bien(o) { fail cliente.motor.Fallo { mensaje: "No se pudo mover a la papelera: ${o.stderr.trim()}" } }
+}

@@ -1,0 +1,111 @@
+/// Programas instalados con los que se puede abrir un archivo.
+namespace cliente.programas
+
+@derive(Eq)
+pub struct Programa {
+    /// Ruta de su archivo `.desktop`.
+    pub id: str
+    pub nombre: str
+    pub tipos: Vec<str> = []
+}
+
+/// Programa elegido la última vez para una extensión.
+@derive(Eq, std.Json)
+pub struct Preferido { pub extension: str, pub programa: str }
+
+/// Extensión en minúsculas, o vacío si no tiene.
+pub fn extension(nombre: str) -> str {
+    let corte: u64 = 0
+    for i in 1..nombre.len() { if nombre.byte(i) == '.' { corte = i } }
+    if corte == 0 { "" } else { std.text.ascii_lower_str(nombre[corte + 1..nombre.len()].clone()) }
+}
+
+/// Lee un `.desktop`. `None` si no es un programa visible que acepte archivos.
+pub fn leer(id: str, texto: str) -> Option<Programa> {
+    let dentro = false
+    let nombre = ""
+    let traducido = ""
+    let abre = false
+    let tipos: Vec<str> = []
+    for l in texto.lines() {
+        if l.starts_with("[") {
+            dentro = l.trim() == "[Desktop Entry]"
+            continue
+        }
+        if !dentro { continue }
+        if l.starts_with("Name=") { nombre = l[5..l.len()].trim().clone() }
+        if l.starts_with("Name[es]=") { traducido = l[9..l.len()].trim().clone() }
+        if l.starts_with("Exec=") { abre = l.contains("%f") || l.contains("%F") || l.contains("%u") || l.contains("%U") }
+        if l.starts_with("MimeType=") { for x in l[9..l.len()].clone().split(";") { if !x.trim().is_empty() { tipos.push(x.trim().clone()) } } }
+        // Los de terminal necesitan una ventana que no todos los escritorios saben abrir.
+        if l.trim() == "NoDisplay=true" || l.trim() == "Hidden=true" || l.trim() == "Terminal=true" { return .None }
+    }
+    if !abre || nombre.is_empty() { return .None }
+    .Some(Programa { id: id.clone(), nombre: if traducido.is_empty() { nombre } else { traducido }, tipos })
+}
+
+/// Tipo de un archivo por su nombre, según la tabla `globs2` del sistema. Vacío si no se conoce.
+pub fn tipo(nombre: str, tabla: str) -> str {
+    let n = std.text.ascii_lower_str(nombre)
+    let mejor: u64 = 0
+    let r = ""
+    for l in tabla.lines() {
+        let p = l.split(":")
+        if l.starts_with("#") || p.len() < 3 { continue }
+        let patron = p[2].clone()
+        let acierta = if patron.starts_with("*") { n.ends_with(patron[1..patron.len()].clone()) } else { n == patron }
+        if acierta && patron.len() > mejor {
+            mejor = patron.len()
+            r = p[1].clone()
+        }
+    }
+    r
+}
+
+/// Un tipo desconocido se trata como texto: en un servidor suele ser configuración.
+pub fn es_texto(tipo: str) -> bool {
+    if tipo.is_empty() || tipo.starts_with("text/") { return true }
+    for x in ["json", "xml", "javascript", "typescript", "php", "yaml", "toml", "sql", "shellscript", "perl", "ruby", "python", "x-trash"] { if tipo.starts_with("application/") && tipo.contains(x) && !tipo.contains("openxml") && !tipo.contains("opendocument") { return true } }
+    false
+}
+
+pub fn sirve(p: Programa, tipo: str) -> bool { p.tipos.contains(tipo) || (es_texto(tipo) && p.tipos.contains("text/plain")) }
+
+/// Carpetas de aplicaciones, de la más a la menos prioritaria.
+priv fn carpetas(casa: str, datos: str) -> Vec<str> {
+    let r: Vec<str> = ["$casa/.local/share"]
+    for x in (if datos.is_empty() { "/usr/local/share:/usr/share" } else { datos.clone() }).split(":") {
+        let c = cliente.panel.limpiar(x)
+        if c.starts_with("/") && !r.contains(c) { r.push(c) }
+    }
+    r
+}
+
+/// Programas instalados: primero los que declaran servir para este archivo.
+pub fn listar(casa: str, datos: str, archivo: str) -> (Vec<Programa>, u64) needs { std.sys.Fs } {
+    let tabla = std.sys.Fs.read_text("/usr/share/mime/globs2") catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+    let que = tipo(archivo, tabla)
+    let vistos: std.Set<str> = std.Set.new()
+    let todos: Vec<Programa> = []
+    for c in carpetas(casa, datos) {
+        let hay = std.sys.Fs.list("$c/applications") catch { std.sys.IoError { .. } => continue }
+        for x in hay {
+            if !x.name.ends_with(".desktop") || !vistos.insert(x.name.clone()) { continue }
+            let ruta = "$c/applications/${x.name}"
+            let texto = std.sys.Fs.read_text(ruta) catch {
+                std.sys.IoError { .. } => continue
+                std.Malformed { .. } => continue
+            }
+            if leer(ruta, texto) is .Some(p) { todos.push(p) }
+        }
+    }
+    todos.sort_by { a, b => std.text.ascii_lower_str(a.nombre).cmp(std.text.ascii_lower_str(b.nombre)) }
+    let r: Vec<Programa> = []
+    for p in todos { if sirve(p, que) { r.push(p.clone()) } }
+    let buenos = r.len()
+    for p in todos { if !sirve(p, que) { r.push(p.clone()) } }
+    (r, buenos)
+}

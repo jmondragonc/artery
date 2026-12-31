@@ -1,0 +1,108 @@
+/// Ratón en los campos de texto: doble clic selecciona todo y clic derecho abre el menú.
+/// Los campos de PoraUI solo colocan el cursor, así que se mira cada pulsación que recibe la ventana.
+namespace cliente.seleccion
+
+priv const ENTRE_CLICS_NS: u64 = 450_000_000
+priv const MARGEN: f32 = 4.0
+
+@derive(Copy)
+pub struct Clic {
+    pub campo: u64 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub cuando: u64 = 0
+}
+
+/// Dos pulsaciones seguidas en el mismo campo y casi en el mismo punto.
+pub fn doble(antes: Clic, ahora: Clic) -> bool {
+    ahora.campo != 0 && antes.campo == ahora.campo && ahora.cuando >= antes.cuando
+        && ahora.cuando - antes.cuando <= ENTRE_CLICS_NS
+        && std.f32.abs(ahora.x - antes.x) <= MARGEN && std.f32.abs(ahora.y - antes.y) <= MARGEN
+}
+
+/// Lo que hay que recordar entre dos vueltas de la ventana.
+pub struct Raton {
+    serie: u64 = 0
+    pulsado: bool = false
+    ultimo: Clic = Clic {}
+    /// Campo que se selecciona entero en cuanto se suelte el botón.
+    pendiente: bool = false
+}
+
+/// Órdenes del menú de un campo de texto.
+@derive(Copy, Eq)
+pub enum Que { Cortar, Copiar, Pegar, Todo }
+
+pub struct Orden {
+    pub que: Que
+    pub campo: ui.Id
+    pub valor: str
+    pub desde: u64
+    pub hasta: u64
+    /// Vueltas esperando a que el campo recupere el foco.
+    pub vueltas: u64 = 0
+}
+
+/// Texto entre dos posiciones, en cualquier orden y sin partir letras.
+pub fn trozo(valor: str, desde: u64, hasta: u64) -> str {
+    let a = std.num.min(std.num.min(desde, hasta), valor.len())
+    let b = std.num.min(std.num.max(desde, hasta), valor.len())
+    while !valor.is_char_boundary(a) { a -= 1 }
+    while !valor.is_char_boundary(b) { b -= 1 }
+    valor[a..b].clone()
+}
+
+/// Mira la última pulsación. Devuelve el campo que hay que seleccionar entero, si toca.
+pub fn mirar(mut m: Raton, w: ui.app.WindowSlot<ui.app.Main, cliente.Msg>, ahora: u64) -> Option<ui.Id> {
+    let abajo = !w.session.scene.pressed().is_none()
+    let serie = w.session.scene.eph.grip_serial
+    let id = w.session.scene.focused()
+    if serie != m.serie || (abajo && !m.pulsado) {
+        let es_campo = w.session.scene.field_route(id) is .Some(_)
+        let clic = Clic { campo: if es_campo { id.bits } else { 0 }, x: w.session.scene.eph.pointer_x, y: w.session.scene.eph.pointer_y, cuando: ahora }
+        m.pendiente = doble(m.ultimo, clic)
+        m.ultimo = clic
+    }
+    m.serie = serie
+    m.pulsado = abajo
+    if !m.pendiente || abajo { return .None }
+    m.pendiente = false
+    if id.bits == m.ultimo.campo { .Some(id) } else { .None }
+}
+
+/// Completa el menú recién pedido con el sitio del puntero y lo que estaba marcado.
+pub fn situar(mut m: cliente.MenuTexto, w: ui.app.WindowSlot<ui.app.Main, cliente.Msg>) {
+    m.x = w.session.scene.eph.pointer_x
+    m.y = w.session.scene.eph.pointer_y
+    m.desde = m.valor.len()
+    m.hasta = m.desde
+    if w.session.scene.eph.caret is .Some(c) { if c.field == m.campo {
+        m.desde = c.at.to_u64()
+        m.hasta = m.desde
+    } }
+    if w.session.scene.eph.selection is .Some(x) { if x.field == m.campo {
+        m.desde = x.anchor.to_u64()
+        m.hasta = x.head.to_u64()
+    } }
+    m.listo = true
+}
+
+/// El campo recorta las posiciones a la longitud de su texto.
+pub fn marcar(desde: u64, hasta: u64) -> ui.FieldChange {
+    ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor: desde, caret: hasta } }
+}
+
+/// Pasa por el portapapeles y devuelve el cambio que falta hacer en el campo.
+pub fn cambio(o: Orden, host: u64) -> ui.FieldChange needs { ui.WindowHost } {
+    let sitio = ui.doc.Selection { anchor: o.desde, caret: o.hasta }
+    match o.que {
+        .Todo => marcar(0, 1_000_000)
+        .Copiar => {
+            let _ = ui.engine.host_clipboard_write(host, trozo(o.valor, o.desde, o.hasta))
+            marcar(o.desde, o.hasta)
+        }
+        // Si no se pudo copiar, no se borra nada.
+        .Cortar => if ui.engine.host_clipboard_write(host, trozo(o.valor, o.desde, o.hasta)) { ui.FieldChange { operation: .Cut, selection: sitio } } else { marcar(o.desde, o.hasta) }
+        .Pegar => if ui.engine.host_clipboard_read(host) is .Some(texto) { ui.FieldChange { operation: .Paste, selection: sitio, text: texto.clone() } } else { marcar(o.desde, o.hasta) }
+    }
+}

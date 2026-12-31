@@ -1,0 +1,28 @@
+namespace cliente.programas
+
+test "leer un programa" {
+    let p = leer("/a/kate.desktop", "[Desktop Entry]\nName=Kate\nName[es]=Kate editor\nExec=kate -b %U\nMimeType=text/plain;inode/directory;\n[Desktop Action x]\nName=Otra\nExec=kate\n")
+    assert p.is_some()
+    if p is .Some(x) {
+        assert x.nombre == "Kate editor"
+        assert x.tipos.len() == 2
+    }
+    assert leer("a", "[Desktop Entry]\nName=Reloj\nExec=reloj\n").is_none()
+    assert leer("a", "[Desktop Entry]\nName=Vim\nExec=vim %F\nTerminal=true\n").is_none()
+    assert leer("a", "[Desktop Entry]\nName=X\nExec=x %f\nNoDisplay=true\n").is_none()
+}
+
+test "tipo por nombre" {
+    let tabla = "# nota\n50:application/gzip:*.gz\n50:application/x-compressed-tar:*.tar.gz\n50:application/x-php:*.php\n50:image/png:*.png\n50:text/x-makefile:makefile\n"
+    assert tipo("a.tar.gz", tabla) == "application/x-compressed-tar"
+    assert tipo("Makefile", tabla) == "text/x-makefile"
+    assert es_texto(tipo("index.PHP", tabla))
+    assert es_texto(tipo(".env", tabla))
+    assert !es_texto(tipo("foto.png", tabla))
+}
+
+test "extensión" {
+    assert extension("a.b.PHP") == "php"
+    assert extension(".env") == ""
+    assert extension("LEEME") == ""
+}

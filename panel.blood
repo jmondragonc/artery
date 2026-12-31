@@ -1,0 +1,251 @@
+/// Estado y reglas de un panel de archivos. No conoce la red ni la ventana.
+namespace cliente.panel
+
+@derive(Copy, Eq)
+pub enum Columna { Nombre, Bytes, Fecha }
+
+pub struct Panel {
+    /// Vacía: carpeta inicial del servidor. Con `/` delante: absoluta.
+    pub ruta: str = ""
+    pub entradas: Vec<cliente.motor.Entrada> = []
+    /// Índices de `entradas` que se muestran, ya filtrados y ordenados.
+    pub visibles: Vec<u64> = []
+    pub elegidos: Vec<str> = []
+    pub consulta: str = ""
+    pub ocultos: bool = false
+    pub columna: Columna = .Nombre
+    pub descendente: bool = false
+    /// Primera fila visible.
+    pub primera: u64 = 0
+    /// Descriptor que vigila la ventana mientras hay una petición en curso.
+    pub espera: Option<i32> = .None
+    pub cargando: bool = false
+    /// Hay que volver a pedir la carpeta cuando termine la petición en curso.
+    pub atrasado: bool = false
+    pub error: str = ""
+    /// Carpetas visitadas antes y después de la actual.
+    pub atras: Vec<str> = []
+    pub adelante: Vec<str> = []
+}
+
+/// Un tramo pulsable de la ruta.
+@derive(Eq)
+pub struct Miga { pub texto: str, pub ruta: str }
+
+/// Une carpeta y nombre sin duplicar la barra.
+pub fn unir(ruta: str, nombre: str) -> str {
+    if ruta.is_empty() { return nombre.clone() }
+    if ruta.ends_with("/") { return "$ruta$nombre" }
+    "$ruta/$nombre"
+}
+
+/// La carpeta que contiene a `ruta`. Solo la raíz se contiene a sí misma.
+/// Encima de la carpeta inicial, cuya ruta completa no se conoce, se ofrece la raíz.
+pub fn superior(ruta: str) -> str {
+    let m = migas(ruta)
+    if m.len() < 2 { ruta.clone() } else { m[m.len() - 2].ruta.clone() }
+}
+
+/// Deja una ruta escrita a mano sin barras repetidas ni al final.
+pub fn limpiar(ruta: str) -> str {
+    let limpia = if ruta.trim().starts_with("/") { "/" } else { "" }
+    for parte in ruta.trim().split("/") {
+        if !parte.is_empty() { limpia = unir(limpia, parte) }
+    }
+    limpia
+}
+
+/// Tramos desde la raíz hasta la carpeta actual.
+pub fn migas(ruta: str) -> Vec<Miga> {
+    let absoluta = ruta.starts_with("/")
+    let camino = if absoluta { "/" } else { "" }
+    let lista = [Miga { texto: "/", ruta: "/" }]
+    if !absoluta { lista.push(Miga { texto: "Inicio", ruta: "" }) }
+    for parte in ruta.split("/") {
+        if !parte.is_empty() {
+            camino = unir(camino, parte)
+            lista.push(Miga { texto: parte.clone(), ruta: camino.clone() })
+        }
+    }
+    lista
+}
+
+/// Tamaño legible, con coma decimal.
+pub fn tamano(bytes: i64) -> str {
+    if bytes < 0 { return "" }
+    let b = bytes.to_u64()
+    if b < 1000 { return "$b B" }
+    let unidad: u64 = if b < 1000000 { 1000 } else if b < 1000000000 { 1000000 } else { 1000000000 }
+    let nombre = if b < 1000000 { "KB" } else if b < 1000000000 { "MB" } else { "GB" }
+    let decimas = (b % unidad) * 10 / unidad
+    "${b / unidad},$decimas $nombre"
+}
+
+priv fn comparar(a: cliente.motor.Entrada, b: cliente.motor.Entrada, columna: Columna, descendente: bool) -> Ordering {
+    if a.carpeta != b.carpeta { return if a.carpeta { .Less } else { .Greater } }
+    let na = std.text.ascii_lower_str(a.nombre)
+    let nb = std.text.ascii_lower_str(b.nombre)
+    let orden: Ordering = match columna {
+        .Nombre => na.cmp(nb)
+        .Bytes => a.bytes.cmp(b.bytes)
+        .Fecha => a.fecha.cmp(b.fecha)
+    }
+    if orden is .Equal { return na.cmp(nb) }
+    if !descendente { return orden }
+    if orden is .Less { .Greater } else { .Less }
+}
+
+/// Aplica filtro y orden. Llamar tras cambiar entradas, consulta, ocultos u orden.
+pub fn Panel.recalcular(mut p: Panel) {
+    let q = std.text.ascii_lower_str(p.consulta.trim())
+    let indices: Vec<u64> = []
+    for i in 0..p.entradas.len() {
+        let nombre = p.entradas[i].nombre.clone()
+        if (p.ocultos || !nombre.starts_with(".")) && (q.is_empty() || std.text.ascii_lower_str(nombre).contains(q)) { indices.push(i) }
+    }
+    let columna = p.columna
+    let descendente = p.descendente
+    indices.sort_by { a, b => comparar(p.entradas[a], p.entradas[b], columna, descendente) }
+    // Lo que no se ve no puede seguir elegido: se borraría o copiaría sin que nadie lo note.
+    if !p.elegidos.is_empty() {
+        let nombres: std.Set<str> = std.Set.new()
+        for i in indices { let _ = nombres.insert(p.entradas[i].nombre.clone()) }
+        p.elegidos.retain { x => nombres.contains(x) }
+    }
+    p.visibles = move indices
+    if p.primera >= p.visibles.len() { p.primera = 0 }
+}
+
+/// Cambia de carpeta y recuerda la anterior.
+pub fn Panel.ir(mut p: Panel, ruta: str) {
+    if ruta != p.ruta {
+        p.atras.push(p.ruta.clone())
+        p.adelante = []
+    }
+    p.mostrar(ruta)
+}
+
+/// Vuelve a la carpeta anterior. Devuelve si había una.
+pub fn Panel.retroceder(mut p: Panel) -> bool {
+    let ruta = p.atras.pop() ?? return false
+    p.adelante.push(p.ruta.clone())
+    p.mostrar(ruta)
+    true
+}
+
+/// Deshace un `retroceder`. Devuelve si había algo que deshacer.
+pub fn Panel.rehacer(mut p: Panel) -> bool {
+    let ruta = p.adelante.pop() ?? return false
+    p.atras.push(p.ruta.clone())
+    p.mostrar(ruta)
+    true
+}
+
+/// Pone otra carpeta. El contenido anterior ya no vale.
+priv fn Panel.mostrar(mut p: Panel, ruta: str) {
+    p.ruta = ruta.clone()
+    p.entradas = []
+    p.visibles = []
+    p.elegidos = []
+    p.consulta = ""
+    p.primera = 0
+    p.error = ""
+}
+
+pub fn Panel.recibir(mut p: Panel, move entradas: Vec<cliente.motor.Entrada>) {
+    p.entradas = move entradas
+    p.recalcular()
+}
+
+pub fn Panel.ordenar(mut p: Panel, columna: Columna) {
+    p.descendente = p.columna == columna && !p.descendente
+    p.columna = columna
+    p.recalcular()
+}
+
+/// Selecciona solo `nombre`, o lo agrega y quita si `sumar`.
+pub fn Panel.elegir(mut p: Panel, nombre: str, sumar: bool) {
+    if !sumar {
+        p.elegidos = [nombre.clone()]
+        return
+    }
+    if p.elegidos.contains(nombre) { p.elegidos.retain { x => x != nombre } } else { p.elegidos.push(nombre.clone()) }
+}
+
+/// Elige desde el primer elegido hasta `nombre`, como con Mayús.
+pub fn Panel.extender(mut p: Panel, nombre: str) {
+    if p.elegidos.is_empty() {
+        p.elegidos = [nombre.clone()]
+        return
+    }
+    let ancla = p.elegidos[0].clone()
+    let a: u64 = 0
+    let b: u64 = 0
+    for i in 0..p.visibles.len() {
+        let n = p.entradas[p.visibles[i]].nombre.clone()
+        if n == ancla { a = i }
+        if n == nombre { b = i }
+    }
+    let nuevos: Vec<str> = [ancla.clone()]
+    for i in std.num.min(a, b)..std.num.max(a, b) + 1 {
+        let n = p.entradas[p.visibles[i]].nombre.clone()
+        if n != ancla { nuevos.push(n) }
+    }
+    p.elegidos = move nuevos
+}
+
+/// Mueve la selección una fila arriba o abajo y la deja a la vista.
+pub fn Panel.avanzar(mut p: Panel, filas: i64, caben: u64) {
+    let total = p.visibles.len()
+    if total == 0 { return }
+    let actual: i64 = if filas > 0 { -1i64 } else { total.to_i64() }
+    if !p.elegidos.is_empty() {
+        let ultimo = p.elegidos[p.elegidos.len() - 1].clone()
+        for i in 0..total { if p.entradas[p.visibles[i]].nombre == ultimo { actual = i.to_i64() } }
+    }
+    let nuevo = std.num.clamp(actual + filas, 0i64, total.to_i64() - 1i64).to_u64()
+    p.elegidos = [p.entradas[p.visibles[nuevo]].nombre.clone()]
+    if nuevo < p.primera { p.primera = nuevo }
+    if nuevo >= p.primera + caben { p.primera = nuevo + 1 - caben }
+}
+
+/// Elige todo lo que se ve.
+pub fn Panel.elegir_todo(mut p: Panel) {
+    let todos: Vec<str> = []
+    for i in p.visibles { todos.push(p.entradas[i].nombre.clone()) }
+    p.elegidos = move todos
+}
+
+/// Las entradas elegidas, completas.
+pub fn Panel.seleccion(p: Panel) -> Vec<cliente.motor.Entrada> {
+    let v: Vec<cliente.motor.Entrada> = []
+    for e in p.entradas { if p.elegidos.contains(e.nombre) { v.push(e.clone()) } }
+    v
+}
+
+/// Desplaza la lista `filas` hacia abajo, o hacia arriba si es negativo.
+pub fn Panel.rodar(mut p: Panel, filas: i64, caben: u64) {
+    let total = p.visibles.len()
+    let tope = if total > caben { (total - caben).to_i64() } else { 0i64 }
+    p.primera = std.num.clamp(p.primera.to_i64() + filas, 0i64, tope).to_u64()
+}
+
+/// Frase con lo seleccionado, o el total si no hay nada seleccionado.
+pub fn Panel.resumen(p: Panel) -> str {
+    if p.elegidos.is_empty() {
+        let n = p.visibles.len()
+        return if n == 1 { "1 elemento" } else { "$n elementos" }
+    }
+    // Esto se calcula en cada dibujo: con selecciones enormes basta el número.
+    if p.elegidos.len() > 500 { return "${p.elegidos.len()} elementos" }
+    let bytes: i64 = 0
+    let carpetas = false
+    for e in p.entradas {
+        if p.elegidos.contains(e.nombre) {
+            if e.carpeta { carpetas = true } else if e.bytes > 0 { bytes += e.bytes }
+        }
+    }
+    let n = p.elegidos.len()
+    let que = if n == 1 { p.elegidos[0].clone() } else { "$n elementos" }
+    if carpetas { que } else { "$que, ${tamano(bytes)}" }
+}

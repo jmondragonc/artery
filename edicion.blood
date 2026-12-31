@@ -1,0 +1,258 @@
+/// Archivos abiertos con otro programa. Los del servidor se bajan, se vigilan y se suben al guardar.
+namespace cliente
+
+/// Tamaño y fecha de un archivo: si cambia uno de los dos, cambió el archivo.
+@derive(Copy, Eq)
+pub struct Marca { pub fecha: i64 = 0, pub bytes: u64 = 0 }
+
+@derive(Copy, Eq)
+pub enum Fase {
+    /// Se está mirando cómo está en el servidor, antes de bajarlo.
+    Preparando
+    Bajando
+    Bajado
+    /// En manos del otro programa.
+    Abierto
+    /// Se guardó. Se comprueba que nadie más lo haya cambiado en el servidor.
+    Comprobando
+    Subiendo
+    /// Espera a que la persona decida. El motivo está en `duda`.
+    Parado
+}
+
+pub struct Edicion {
+    pub id: u64
+    pub nombre: str
+    pub conexion: cliente.motor.Servidor
+    /// Carpeta del archivo en el servidor.
+    pub carpeta: str
+    /// Carpeta privada con la copia de trabajo.
+    pub copia: str
+    pub programa: str
+    pub fase: Fase = .Preparando
+    pub tarea: u64 = 0
+    /// Lo último que se sabe igual en los dos lados.
+    pub igual: Marca = Marca {}
+    /// Última marca vista. Se sube cuando se repite: así no se sube a medio guardar.
+    pub vista: Marca = Marca {}
+    /// Tamaño y fecha en el servidor la última vez que coincidían.
+    pub remoto: str = ""
+    pub duda: str = ""
+}
+
+/// Ventana para elegir programa.
+pub struct Eleccion {
+    pub lado: Lado
+    pub nombre: str
+    pub programas: Vec<cliente.programas.Programa>
+    /// Cuántos del principio declaran servir para este archivo.
+    pub buenos: u64
+    pub consulta: str = ""
+}
+
+@derive(std.Json)
+priv struct Hallado { item: Option<cliente.motor.Entrada> = .None }
+
+pub fn Edicion.archivo(x: Edicion) -> str { cliente.panel.unir(x.copia, x.nombre) }
+
+/// Tiene cambios que todavía no llegaron al servidor.
+pub fn Edicion.debe(x: Edicion) -> bool { x.fase == .Comprobando || x.fase == .Subiendo || x.fase == .Parado || (x.fase == .Abierto && x.vista != x.igual) }
+
+priv fn marca(ruta: str) -> Option<Marca> needs { std.sys.Fs } {
+    let e = std.sys.Fs.stat(ruta) catch { std.sys.IoError { .. } => return .None }
+    .Some(Marca { fecha: e.modified.ns, bytes: e.len })
+}
+
+/// Si es un solo archivo, su nombre.
+pub fn Modelo.archivo_elegido(s: Modelo, lado: Lado) -> Option<str> {
+    let v = s.panel(lado).seleccion()
+    if v.len() == 1 && !v[0].carpeta { .Some(v[0].nombre.clone()) } else { .None }
+}
+
+/// Programa que se usó la última vez con archivos como este.
+pub fn Modelo.preferido(s: Modelo, nombre: str) -> str {
+    let x = cliente.programas.extension(nombre)
+    for p in s.ajustes.programas { if p.extension == x { return p.programa.clone() } }
+    ""
+}
+
+fn elegir_programa(e: Entorno, mut s: Modelo, lado: Lado, nombre: str) needs { std.sys.Fs } {
+    if lado == .Remoto && s.conexion.is_none() { return }
+    let (programas, buenos) = cliente.programas.listar(e.casa, e.datos, nombre)
+    s.eleccion = .Some(Eleccion { lado, nombre: nombre.clone(), programas, buenos })
+}
+
+/// Abre el archivo con `programa`. Uno del servidor se baja antes.
+fn abrir_archivo(e: Entorno, mut s: Modelo, lado: Lado, nombre: str, programa: str) needs { std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if lado == .Local {
+        cliente.servidores.abrir_con(programa, cliente.panel.unir(s.local.ruta, nombre)) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje }
+        return
+    }
+    let c = s.conexion.clone() ?? return
+    for i in 0..s.ediciones.len() {
+        let x = s.ediciones[i].clone()
+        if x.nombre == nombre && x.carpeta == s.remoto.ruta && x.conexion == c {
+            // Ya está abierto: volver a bajarlo pisaría lo que no se haya subido.
+            s.ediciones[i].programa = programa.clone()
+            if x.fase == .Abierto || x.debe() { cliente.servidores.abrir_con(programa, x.archivo()) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje } }
+            return
+        }
+    }
+    let azar = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => {
+        s.aviso = "El sistema no dio números aleatorios"
+        return
+    } }
+    let base = "${e.casa}/.cache/artery/edicion"
+    let copia = "$base/${std.enc.hex_str(azar.view_of())}"
+    // Solo para esta cuenta: puede ser un archivo con contraseñas.
+    std.sys.Fs.make_dir_all(base) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.create_dir_mode(copia, 448) catch { std.sys.IoError { kind, .. } => {
+        s.aviso = "No se pudo preparar la copia de trabajo: ${kind.message()}"
+        return
+    } }
+    let id = s.siguiente
+    s.siguiente += 1
+    s.ediciones.push(Edicion { id, nombre: nombre.clone(), conexion: c, carpeta: s.remoto.ruta.clone(), copia, programa: programa.clone() })
+    mirar(mut s, s.ediciones.len() - 1)
+}
+
+/// Pregunta al servidor cómo está el archivo ahora.
+priv fn mirar(mut s: Modelo, i: u64) {
+    let x = s.ediciones[i].clone()
+    let l = cliente.motor.ubicar(x.conexion, cliente.panel.unir(x.carpeta, x.nombre))
+    s.operar.ordenes.push(Orden { motivo: .VerEdicion { edicion: x.id }, metodo: "operations/stat", json: cliente.motor.json_lugar(l) })
+}
+
+priv fn cual(s: Modelo, id: u64) -> Option<u64> {
+    for i in 0..s.ediciones.len() { if s.ediciones[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn parar(mut s: Modelo, i: u64, duda: str) {
+    s.ediciones[i].fase = .Parado
+    s.ediciones[i].duda = duda.clone()
+}
+
+/// Respuesta de `mirar`.
+fn vista_edicion(mut s: Modelo, id: u64, error: str, datos: str) {
+    let i = cual(s, id) ?? return
+    let x = s.ediciones[i].clone()
+    let h = std.json.decode<Hallado>(datos) catch { std.json.Bad { .. } => Hallado {} }
+    let ahora = if h.item is .Some(y) { "${y.bytes} ${y.fecha}" } else { "" }
+    match x.fase {
+        .Preparando => {
+            if !error.is_empty() || ahora.is_empty() {
+                s.aviso = "No se pudo abrir ${x.nombre}. ${if error.is_empty() { "Ya no está en el servidor." } else { cliente.motor.explicar(error) }}"
+                // Sin copia en marcha, `vigilar` la retira y borra su carpeta.
+                s.ediciones[i].fase = .Bajando
+                return
+            }
+            s.ediciones[i].remoto = ahora
+            s.ediciones[i].fase = .Bajando
+            copiar(mut s, i, false)
+        }
+        .Comprobando => {
+            if !error.is_empty() { parar(mut s, i, "No se pudo subir ${x.nombre}. ${cliente.motor.explicar(error)}") }
+            else if ahora.is_empty() { parar(mut s, i, "${x.nombre} ya no está en el servidor.") }
+            else if ahora != x.remoto { parar(mut s, i, "${x.nombre} cambió en el servidor mientras lo editabas.") }
+            else { subir(mut s, i) }
+        }
+        // Tras subir, esta es la nueva referencia.
+        .Abierto => { if !ahora.is_empty() { s.ediciones[i].remoto = ahora } }
+        _ => {}
+    }
+}
+
+priv fn subir(mut s: Modelo, i: u64) {
+    s.ediciones[i].fase = .Subiendo
+    s.ediciones[i].duda = ""
+    s.ediciones[i].igual = s.ediciones[i].vista
+    copiar(mut s, i, true)
+}
+
+priv fn copiar(mut s: Modelo, i: u64, sube: bool) {
+    let x = s.ediciones[i].clone()
+    // Una fila por archivo basta, aunque se guarde cien veces.
+    s.tareas.retain { t => t.id != x.tarea }
+    let id = s.siguiente
+    s.siguiente += 1
+    let equipo = cliente.motor.este_equipo()
+    let lejos = cliente.panel.unir(x.carpeta, x.nombre)
+    s.tareas.push(cliente.transferencias.Tarea { id, nombre: x.nombre.clone(), carpeta: false, sube
+        origen: if sube { equipo.clone() } else { x.conexion.clone() }, ruta_origen: if sube { x.archivo() } else { lejos }
+        destino: if sube { x.conexion.clone() } else { equipo }, carpeta_destino: if sube { x.carpeta.clone() } else { x.copia.clone() }, nombre_destino: x.nombre.clone()
+        en_sitio: sube })
+    s.ediciones[i].tarea = id
+    lanzar(mut s)
+}
+
+/// Una copia terminó bien. Si era de una edición, avanza.
+fn copia_hecha(mut s: Modelo, tarea: u64) {
+    for i in 0..s.ediciones.len() {
+        if s.ediciones[i].tarea != tarea { continue }
+        if s.ediciones[i].fase == .Bajando { s.ediciones[i].fase = .Bajado }
+        if s.ediciones[i].fase == .Subiendo {
+            s.ediciones[i].fase = .Abierto
+            mirar(mut s, i)
+        }
+    }
+}
+
+/// Revisa los archivos abiertos: lanza los recién bajados y detecta los guardados.
+fn vigilar(mut s: Modelo) needs { std.sys.Fs, std.sys.Process } {
+    let sobran: Vec<u64> = []
+    for i in 0..s.ediciones.len() {
+        let x = s.ediciones[i].clone()
+        let viva = false
+        for t in s.tareas { if t.id == x.tarea && t.estado != .Cancelada { viva = true } }
+        match x.fase {
+            .Bajando => { if !viva { sobran.push(x.id) } }
+            .Subiendo => { if !viva { parar(mut s, i, "No se terminó de subir ${x.nombre}.") } }
+            .Bajado => {
+                let m = marca(x.archivo()) ?? continue
+                s.ediciones[i].igual = m
+                s.ediciones[i].vista = m
+                s.ediciones[i].fase = .Abierto
+                s.tareas.retain { t => t.id != x.tarea }
+                cliente.servidores.abrir_con(x.programa, x.archivo()) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje }
+            }
+            .Abierto => {
+                // Algunos editores borran y vuelven a crear el archivo: si falta, se mira en la próxima vuelta.
+                let m = marca(x.archivo()) ?? continue
+                if m != x.vista { s.ediciones[i].vista = m } else if m != x.igual {
+                    s.ediciones[i].fase = .Comprobando
+                    mirar(mut s, i)
+                }
+            }
+            _ => {}
+        }
+    }
+    for id in sobran {
+        let i = cual(s, id) ?? continue
+        let _ = try std.sys.Fs.remove_tree(s.ediciones[i].copia)
+        s.ediciones.retain { x => x.id != id }
+    }
+}
+
+/// Decisión de la persona sobre un archivo parado: subirlo igual, o dejar el servidor como está.
+fn resolver(mut s: Modelo, id: u64, sube: bool) needs { std.sys.Fs } {
+    let i = cual(s, id) ?? return
+    if s.ediciones[i].fase != .Parado { return }
+    if marca(s.ediciones[i].archivo()) is .Some(m) { s.ediciones[i].vista = m }
+    if sube {
+        subir(mut s, i)
+        return
+    }
+    s.ediciones[i].igual = s.ediciones[i].vista
+    s.ediciones[i].duda = ""
+    s.ediciones[i].fase = .Abierto
+}
+
+/// Deja de vigilar lo que ya está subido y borra su copia de trabajo. Lo pendiente se queda.
+fn soltar_ediciones(mut s: Modelo) needs { std.sys.Fs } {
+    for x in s.ediciones {
+        let limpia = if marca(x.archivo()) is .Some(m) { m == x.igual } else { false }
+        if x.fase == .Abierto && limpia { let _ = try std.sys.Fs.remove_tree(x.copia) }
+    }
+    s.ediciones.retain { x => std.sys.Fs.exists(x.copia) catch { std.sys.IoError { .. } => true } }
+}

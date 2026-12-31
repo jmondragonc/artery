@@ -1,0 +1,40 @@
+namespace cliente.ajustes
+
+test "de fábrica se pregunta antes de sobrescribir" {
+    assert Ajustes {}.al_subir == .Preguntar
+    assert Ajustes {}.al_bajar == .Preguntar
+}
+
+test "límites escritos a mano" {
+    assert limite("") == .Some("off")
+    assert limite(" 2,5 ") == .Some("2.5M")
+    assert limite("10") == .Some("10M")
+    assert limite("0").is_none()
+    assert limite("-1").is_none()
+    assert limite("rápido").is_none()
+    assert limite("1.2.3").is_none()
+    assert limites(Ajustes { limite_subida: "2", limite_bajada: "x" }) == "2M:off"
+}
+
+test "carpeta inicial" {
+    assert carpeta_inicial(Ajustes {}, "/casa") == "/casa"
+    assert carpeta_inicial(Ajustes { carpeta: "~/web/" }, "/casa") == "/casa/web"
+    assert carpeta_inicial(Ajustes { carpeta: "/srv" }, "/casa") == "/srv"
+    assert carpeta_inicial(Ajustes { carpeta: "web" }, "/casa") == "/casa/web"
+}
+
+test "guardar, cargar y sanear" {
+    provide { std.sys.MemFs() } {
+        assert cargar("/casa")? == Ajustes {}
+        let a = Ajustes { a_la_vez: 5, al_bajar: .Omitir, limite_subida: "2", oscuro: true }
+        guardar("/casa", a)?
+        assert cargar("/casa")? == a
+        std.sys.Fs.write_atomic("/casa/.config/artery/ajustes.json", std.bytes.of_str("{\"a_la_vez\":900}"))?
+        assert cargar("/casa")?.a_la_vez == 10
+    }
+}
+
+test "carpetas del escritorio" {
+    let r = carpetas_usuario("# nota\nXDG_DESKTOP_DIR=\"$$HOME/Escritorio\"\nXDG_DOWNLOAD_DIR=\"$$HOME/Descargas\"\nXDG_DOCUMENTS_DIR=\"$$HOME/\"\n", "/casa")
+    assert r == ["/casa/Descargas", "/casa/Escritorio"]
+}

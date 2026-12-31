@@ -1,0 +1,786 @@
+/// Cliente de archivos remoto: ventana, peticiones en curso y reacción a cada mensaje.
+namespace cliente
+
+/// Lo que no cambia durante la sesión.
+pub struct Entorno {
+    pub sesion: cliente.motor.Sesion
+    pub casa: str
+    /// `XDG_DATA_DIRS`: dónde están los programas instalados.
+    pub datos: str
+}
+
+/// Pide la carpeta del panel. Sustituye a la petición anterior, si la había.
+priv fn pedir(e: Entorno, mut p: cliente.panel.Panel, servidor: cliente.motor.Servidor, mut cola: Vec<cliente.motor.Peticion>) needs { std.sys.Net } {
+    p.error = ""
+    p.atrasado = false
+    let nueva = cliente.motor.listar(e.sesion, servidor, p.ruta) catch { cliente.motor.Fallo { mensaje } => {
+        cerrar(mut cola)
+        p.espera = .None
+        p.cargando = false
+        p.error = mensaje
+        return
+    } }
+    // La anterior se cierra después de abrir la nueva: así nunca comparten número de descriptor.
+    cerrar(mut cola)
+    p.espera = .Some(nueva.fd.borrow().raw_fd())
+    p.cargando = true
+    cola.push_linear(move nueva)
+}
+
+/// Lee lo que haya llegado. Devuelve el error original de rclone, o vacío.
+priv fn recibir(mut p: cliente.panel.Panel, tareas: Vec<cliente.transferencias.Tarea>, mut cola: Vec<cliente.motor.Peticion>) -> str needs { std.sys.Net } {
+    if cola.is_empty() { return "" }
+    let fallo = ""
+    let listo = cliente.motor.avanzar(mut cola[0]) catch { cliente.motor.Fallo { mensaje } => {
+        fallo = mensaje
+        true
+    } }
+    if !listo { return "" }
+    let hecha = cola.pop_linear() catch { NotFound { .. } => return "" }
+    p.espera = .None
+    p.cargando = false
+    let cliente.motor.Peticion { fd, recibido } = move hecha
+    std.sys.Net.close_quiet(move fd)
+    if !fallo.is_empty() { return fallo }
+    let texto = recibido.to_str() catch { std.Malformed { .. } => return "El servidor devolvió nombres que no son UTF-8" }
+    let lista = cliente.motor.entradas(texto) catch { cliente.motor.Fallo { mensaje } => return mensaje }
+    // rclone escribe en `nombre.xxxx.partial` hasta terminar. Ese temporal no es un archivo de nadie.
+    lista.retain { x => !cliente.transferencias.es_temporal(tareas, x.nombre) }
+    p.recibir(move lista)
+    ""
+}
+
+/// Cambia el panel. Devuelve `true` si hay que volver a pedir la carpeta.
+priv fn mover(mut p: cliente.panel.Panel, a: Accion) -> bool {
+    match a {
+        .Elegir { nombre, sumar } => { p.elegir(nombre, sumar)
+            false }
+        .Abrir { nombre } => { let destino = cliente.panel.unir(p.ruta, nombre)
+            p.ir(destino)
+            true }
+        .Ir { ruta } => { p.ir(ruta)
+            true }
+        .Atras => p.retroceder()
+        .Adelante => p.rehacer()
+        .Extender { nombre } => { p.extender(nombre)
+            false }
+        .Filtrar { texto } => { p.consulta = texto.clone()
+            p.recalcular()
+            false }
+        .Ocultos => { p.ocultos = !p.ocultos
+            p.recalcular()
+            false }
+        .Ordenar { columna } => { p.ordenar(columna)
+            false }
+        .Rodar { filas, caben } => { p.rodar(filas, caben)
+            false }
+        .Recargar => true
+    }
+}
+
+/// Vuelve a leer la carpeta del panel, ahora o en cuanto acabe la petición en curso.
+priv fn refrescar(e: Entorno, mut s: Modelo, lado: Lado, mut c: Colas) needs { std.sys.Net } {
+    if lado == .Local {
+        if s.local.cargando { s.local.atrasado = true } else { pedir(e, mut s.local, cliente.motor.este_equipo(), mut c.local) }
+        return
+    }
+    let destino = s.conexion.clone() ?? return
+    if s.remoto.cargando { s.remoto.atrasado = true } else { pedir(e, mut s.remoto, destino, mut c.remoto) }
+}
+
+/// Encargo enviado al proceso ayudante y servidor al que pertenece.
+pub struct Ayuda { pub hijo: std.sys.IoChild, pub encargo: cliente.servidores.Encargo }
+
+priv fn encargar(mut s: Modelo, mut ayudas: Vec<Ayuda>, clase: str, g: cliente.servidores.Guardado, secreto: str) needs { std.sys.Process } fails { cliente.motor.Fallo } {
+    let encargo = cliente.servidores.Encargo { clase: clase.clone(), datos: g.clone(), secreto: secreto.clone() }
+    let hijo = cliente.servidores.encargar(encargo)?
+    encargo.secreto = ""
+    ayudas.push_linear(Ayuda { hijo: move hijo, encargo: move encargo })
+    s.ayudas = ayudas.len_linear()
+}
+
+/// Abre un servidor. Si usa contraseña o frase de paso, primero la pide a KWallet.
+priv fn abrir(e: Entorno, mut s: Modelo, id: str, mut c: Colas, mut ayudas: Vec<Ayuda>) needs { std.sys.Net, std.sys.Process } {
+    cerrar(mut c.remoto)
+    s.activo = id.clone()
+    s.conexion = .None
+    s.editando = false
+    s.ajustando = false
+    s.guardando = false
+    s.forma = Forma {}
+    s.huella = .None
+    s.aviso = ""
+    s.modo = .Normal
+    s.envio = .None
+    s.remoto = cliente.panel.Panel { ocultos: s.remoto.ocultos, cargando: true }
+    let g = s.abierto() ?? return
+    s.remoto.ruta = g.carpeta.clone()
+    if cliente.servidores.usa_secreto(g) {
+        encargar(mut s, mut ayudas, "leer", g, "") catch { cliente.motor.Fallo { mensaje } => {
+            s.remoto.cargando = false
+            s.remoto.error = mensaje
+        } }
+        return
+    }
+    let conexion = cliente.servidores.conexion(g, e.casa, "")
+    conexion.algoritmos = cliente.servidores.algoritmos(g, e.casa)
+    s.conexion = .Some(conexion.clone())
+    pedir(e, mut s.remoto, conexion, mut c.remoto)
+}
+
+/// Comprueba el formulario y lo deja listo para guardar.
+priv fn revisar_forma(s: Modelo) -> cliente.servidores.Guardado needs { std.sys.Random } fails { cliente.motor.Fallo } {
+    let g = s.forma.datos.clone()
+    g.equipo = g.equipo.trim().clone()
+    g.usuario = g.usuario.trim().clone()
+    g.puerto = g.puerto.trim().clone()
+    g.archivo_clave = g.archivo_clave.trim().clone()
+    g.carpeta = cliente.panel.limpiar(g.carpeta)
+    g.nombre = if g.nombre.trim().is_empty() { g.equipo.clone() } else { g.nombre.trim().clone() }
+    if !s.forma.contrasena.is_empty() && !cliente.servidores.usa_contrasena(g) { g.con_frase = true }
+    let problema = cliente.servidores.revisar(g)
+    if !problema.is_empty() { fail cliente.motor.Fallo { mensaje: problema } }
+    if cliente.servidores.usa_contrasena(g) && s.forma.contrasena.is_empty() {
+        let habia = false
+        for x in s.servidores { if x.id == g.id && cliente.servidores.usa_contrasena(x) { habia = true } }
+        if !habia { fail cliente.motor.Fallo { mensaje: "Falta la contraseña." } }
+    }
+    if g.id.is_empty() {
+        let azar = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => fail cliente.motor.Fallo { mensaje: "El sistema no dio números aleatorios" } }
+        g.id = std.enc.hex_str(azar.view_of())
+    }
+    g
+}
+
+priv fn guardar(e: Entorno, mut s: Modelo, g: cliente.servidores.Guardado) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let lista: Vec<cliente.servidores.Guardado> = []
+    let estaba = false
+    for x in s.servidores {
+        if x.id == g.id { estaba = true }
+        lista.push(if x.id == g.id { g.clone() } else { x.clone() })
+    }
+    if !estaba { lista.push(g.clone()) }
+    cliente.servidores.guardar(e.casa, lista)?
+    s.servidores = move lista
+}
+
+priv fn guardar_y_abrir(e: Entorno, mut s: Modelo, g: cliente.servidores.Guardado, mut c: Colas, mut ayudas: Vec<Ayuda>) needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    s.guardando = false
+    guardar(e, mut s, g) catch { cliente.motor.Fallo { mensaje } => {
+        s.forma.error = mensaje
+        return
+    } }
+    abrir(e, mut s, g.id, mut c, mut ayudas)
+}
+
+/// Quita el servidor abierto de la lista.
+priv fn quitar(e: Entorno, mut s: Modelo, g: cliente.servidores.Guardado) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let lista: Vec<cliente.servidores.Guardado> = []
+    for x in s.servidores { if x.id != g.id { lista.push(x.clone()) } }
+    cliente.servidores.guardar(e.casa, lista)?
+    s.servidores = move lista
+}
+
+priv fn cerrar_servidor(mut s: Modelo, mut c: Colas) needs { std.sys.Net } {
+    cerrar(mut c.remoto)
+    s.activo = ""
+    s.conexion = .None
+    s.huella = .None
+    s.remoto = cliente.panel.Panel { ocultos: s.remoto.ocultos }
+    s.editando = false
+    s.forma = Forma {}
+}
+
+/// Atiende al ayudante que haya terminado.
+priv fn atender_ayudas(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayuda>) needs { std.sys.Net, std.sys.Fs, std.sys.Process } {
+    let cual: Option<u64> = .None
+    for i in 0..ayudas.len_linear() {
+        // Un error al preguntar también cuenta como terminado: `close` dirá qué pasó.
+        let fin = ayudas[i].hijo.try_wait() catch { std.sys.IoError { .. } => {
+            cual = .Some(i)
+            break
+        } }
+        if fin.is_some() {
+            cual = .Some(i)
+            break
+        }
+    }
+    let i = cual ?? return
+    let hecha = ayudas.remove(i) catch { std.NotFound { .. } => return }
+    s.ayudas = ayudas.len_linear()
+    let Ayuda { hijo, encargo } = move hecha
+    let recado = cliente.servidores.Recado { error: "El ayudante no respondió" }
+    let salida = try (move hijo).close()
+    if salida is .Ok(o) {
+        recado = std.json.decode<cliente.servidores.Recado>(o.stdout) catch { std.json.Bad { .. } => cliente.servidores.Recado { error: "El ayudante no respondió" } }
+    }
+    let g = encargo.datos.clone()
+    if encargo.clase == "avisar" { return }
+    if encargo.clase == "olvidar" {
+        if !recado.error.is_empty() { s.aviso = "La contraseña de ${g.nombre} puede seguir en KWallet. ${recado.error}" }
+        return
+    }
+    if encargo.clase == "recordar" {
+        // Si se canceló el formulario mientras tanto, no se guarda el servidor.
+        if !s.guardando { return }
+        if recado.error.is_empty() { guardar_y_abrir(e, mut s, g, mut c, mut ayudas) } else {
+            s.guardando = false
+            s.forma.error = recado.error.clone()
+        }
+        return
+    }
+    if s.activo != g.id || s.conexion.is_some() && encargo.clase == "leer" { return }
+    if !recado.error.is_empty() {
+        s.remoto.cargando = false
+        s.remoto.error = recado.error.clone()
+        return
+    }
+    if encargo.clase == "huella" {
+        s.remoto.cargando = false
+        s.huella = .Some(recado.huella.clone())
+        return
+    }
+    let oscura = cliente.motor.oscurecer(e.sesion, recado.secreto) catch { cliente.motor.Fallo { mensaje } => {
+        s.remoto.cargando = false
+        s.remoto.error = mensaje
+        return
+    } }
+    let conexion = cliente.servidores.conexion(g, e.casa, oscura)
+    conexion.algoritmos = cliente.servidores.algoritmos(g, e.casa)
+    s.conexion = .Some(conexion.clone())
+    pedir(e, mut s.remoto, conexion, mut c.remoto)
+}
+
+/// Lee el listado del servidor y atiende a los que aún no son de confianza.
+priv fn llego_remoto(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayuda>) needs { std.sys.Net, std.sys.Process } {
+    let fallo = recibir(mut s.remoto, s.tareas, mut c.remoto)
+    if fallo.is_empty() {
+        if s.remoto.atrasado && !s.remoto.cargando { refrescar(e, mut s, .Remoto, mut c) }
+        return
+    }
+    if !cliente.motor.es_desconocido(fallo) {
+        s.remoto.error = cliente.motor.explicar(fallo)
+        return
+    }
+    let g = s.abierto() ?? return
+    s.remoto.cargando = true
+    encargar(mut s, mut ayudas, "huella", g, "") catch { cliente.motor.Fallo { mensaje } => {
+        s.remoto.cargando = false
+        s.remoto.error = mensaje
+    } }
+}
+
+priv fn escribir(mut f: Forma, campo: Campo, texto: str) {
+    f.error = ""
+    match campo {
+        .Direccion => { f.direccion = texto.clone()
+            f.datos = cliente.servidores.leer_direccion(texto, f.datos) }
+        .Equipo => f.datos.equipo = texto.clone()
+        .Puerto => f.datos.puerto = texto.clone()
+        .Usuario => f.datos.usuario = texto.clone()
+        .Carpeta => f.datos.carpeta = texto.clone()
+        .ArchivoClave => f.datos.archivo_clave = texto.clone()
+        .Contrasena => f.contrasena = cliente.servidores.escribir_oculta(f.contrasena, texto)
+        .Nombre => f.datos.nombre = texto.clone()
+    }
+}
+
+priv fn en_panel(e: Entorno, mut s: Modelo, lado: Lado, accion: Accion, mut c: Colas, mut ayudas: Vec<Ayuda>) needs { std.sys.Net, std.sys.Process } {
+    s.foco = lado
+    // Cualquier otro gesto en un panel retira la pregunta abierta en la barra.
+    if !(accion is .Rodar { .. }) && s.trabajo.is_empty() && !(s.modo is .Salida) {
+        s.modo = .Normal
+        s.envio = .None
+    }
+    if accion is .Elegir { .. } || accion is .Extender { .. } { if lado == .Local { s.remoto.elegidos = [] } else { s.local.elegidos = [] } }
+    if lado == .Local {
+        if mover(mut s.local, accion) { pedir(e, mut s.local, cliente.motor.este_equipo(), mut c.local) }
+        return
+    }
+    if !mover(mut s.remoto, accion) { return }
+    if s.conexion.clone() is .Some(destino) { pedir(e, mut s.remoto, destino, mut c.remoto) } else {
+        let id = s.activo.clone()
+        abrir(e, mut s, id, mut c, mut ayudas)
+    }
+}
+
+/// Fija la carpeta actual en la barra de lugares del panel, o la quita si ya estaba.
+priv fn fijar(e: Entorno, mut s: Modelo, lado: Lado) needs { std.sys.Fs } {
+    let ruta = s.panel(lado).ruta.clone()
+    let lista = s.fijados(lado)
+    if lista.contains(ruta) { lista.retain { x => x != ruta } } else {
+        if !s.panel(lado).error.is_empty() { return }
+        for m in s.lugares(lado) { if m.ruta == ruta { return } }
+        lista.push(ruta)
+    }
+    if lado == .Local {
+        let a = s.ajustes.clone()
+        a.lugares = move lista
+        ajustar(e, mut s, a)
+        return
+    }
+    for i in 0..s.servidores.len() { if s.servidores[i].id == s.activo { s.servidores[i].lugares = lista.clone() } }
+    cliente.servidores.guardar(e.casa, s.servidores) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje }
+}
+
+/// Aplica y guarda los ajustes.
+priv fn ajustar(e: Entorno, mut s: Modelo, a: cliente.ajustes.Ajustes) needs { std.sys.Fs } {
+    let antes = s.ajustes.clone()
+    s.ajustes = cliente.ajustes.sanear(a)
+    if s.ajustes.ocultos != antes.ocultos {
+        s.local.ocultos = s.ajustes.ocultos
+        s.remoto.ocultos = s.ajustes.ocultos
+        s.local.recalcular()
+        s.remoto.recalcular()
+    }
+    if s.ajustes.oscuro != antes.oscuro { s.tema = tema(s.ajustes) }
+    if cliente.ajustes.limites(s.ajustes) != cliente.ajustes.limites(antes) { limitar(mut s) }
+    // Con más copias a la vez, lo que esperaba puede empezar ya.
+    lanzar(mut s)
+    cliente.ajustes.guardar(e.casa, s.ajustes) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje }
+}
+
+priv fn tema(a: cliente.ajustes.Ajustes) -> poraui.theme.Theme { if a.oscuro { poraui.theme.Theme.dark() } else { poraui.theme.Theme.light() } }
+
+/// Operaciones que no deben coincidir con un cambio de servidor.
+priv fn ocupada(mut s: Modelo) -> bool {
+    if s.trabajo.is_empty() { return false }
+    s.aviso = "Espera a que termine la operación en curso."
+    true
+}
+
+priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayuda>, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let de_fondo = msg is .Latido || msg is .Ayuda || msg is .Canal { .. } || msg is .Llego { .. }
+    let de_pista = msg is .Pista { .. } || msg is .SinPista { .. }
+    if !de_fondo && !de_pista {
+        s.pista = .None
+        if !(msg is .Menu { .. }) { s.menu = .None }
+        s.menu_texto = .None
+    }
+    match move msg {
+        .Panel { lado, accion } => en_panel(e, mut s, lado, accion, mut c, mut ayudas)
+        .Llego { lado } => {
+            if lado == .Remoto {
+                llego_remoto(e, mut s, mut c, mut ayudas)
+                return
+            }
+            let fallo = recibir(mut s.local, s.tareas, mut c.local)
+            if !fallo.is_empty() { s.local.error = cliente.motor.explicar(fallo) }
+            else if s.local.atrasado && !s.local.cargando { refrescar(e, mut s, .Local, mut c) }
+        }
+        .Conectar { indice } => {
+            if ocupada(mut s) || s.guardando { return }
+            let id = s.servidores[indice].id.clone()
+            abrir(e, mut s, id, mut c, mut ayudas)
+        }
+        .Nuevo => {
+            if s.guardando { return }
+            let hay = std.sys.Fs.exists("${e.casa}/.ssh/id_ed25519") catch { std.sys.IoError { .. } => false }
+            let clave = if hay { "~/.ssh/id_ed25519" } else { "" }
+            s.ajustando = false
+            s.forma = Forma { datos: cliente.servidores.Guardado { archivo_clave: clave } }
+            s.editando = true
+        }
+        .Editar { indice } => {
+            if ocupada(mut s) || s.guardando { return }
+            let g = s.servidores[indice].clone()
+            // La lista de servidores está donde irá el formulario: editar cierra lo que hubiera abierto.
+            cerrar_servidor(mut s, mut c)
+            s.ajustando = false
+            s.forma = Forma { datos: g }
+            s.editando = true
+        }
+        .Servidores => {
+            if ocupada(mut s) || s.guardando { return }
+            cerrar_servidor(mut s, mut c)
+            s.ajustando = false
+            s.foco = .Local
+            s.modo = .Normal
+            s.envio = .None
+        }
+        .Fijar { lado } => fijar(e, mut s, lado)
+        .PedirRuta { lado } => {
+            if !s.trabajo.is_empty() { return }
+            s.foco = lado
+            s.modo = .Ruta { lado }
+            s.texto = s.panel(lado).ruta.clone()
+            s.pega = ""
+            cmds.focus(cliente.vista.id_nombre())
+        }
+        .CerrarForma => {
+            s.editando = false
+            s.guardando = false
+            s.forma = Forma {}
+        }
+        .PedirBorrar => s.forma.borrando = true
+        .Borrar => {
+            let g = s.forma.datos.clone()
+            quitar(e, mut s, g) catch { cliente.motor.Fallo { mensaje } => {
+                s.forma.error = mensaje
+                return
+            } }
+            cerrar_servidor(mut s, mut c)
+            if cliente.servidores.usa_secreto(g) { encargar(mut s, mut ayudas, "olvidar", g, "") catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje } }
+        }
+        .Escribir { campo, texto } => { if !s.guardando { escribir(mut s.forma, campo, texto) } }
+        .Protocolo { valor } => {
+            if s.forma.datos.puerto == cliente.servidores.puerto_usual(s.forma.datos.protocolo) { s.forma.datos.puerto = cliente.servidores.puerto_usual(valor) }
+            s.forma.datos.protocolo = valor
+            s.forma.contrasena = ""
+            s.forma.error = ""
+        }
+        .Acceso { valor } => {
+            s.forma.datos.acceso = valor
+            s.forma.datos.con_frase = false
+            s.forma.contrasena = ""
+            s.forma.error = ""
+        }
+        .Guardar => {
+            if s.guardando { return }
+            let g = revisar_forma(s) catch { cliente.motor.Fallo { mensaje } => {
+                s.forma.error = mensaje
+                return
+            } }
+            let secreto = s.forma.contrasena.clone()
+            s.guardando = true
+            s.forma.error = ""
+            if secreto.is_empty() || !cliente.servidores.usa_secreto(g) {
+                guardar_y_abrir(e, mut s, g, mut c, mut ayudas)
+                return
+            }
+            encargar(mut s, mut ayudas, "recordar", g, secreto) catch { cliente.motor.Fallo { mensaje } => {
+                s.guardando = false
+                s.forma.error = mensaje
+            } }
+        }
+        .Confiar => {
+            let h = s.huella.clone() ?? return
+            cliente.servidores.confiar(e.casa, h) catch { cliente.motor.Fallo { mensaje } => {
+                s.aviso = mensaje
+                return
+            } }
+            let id = s.activo.clone()
+            abrir(e, mut s, id, mut c, mut ayudas)
+        }
+        .NoConfiar => cerrar_servidor(mut s, mut c)
+        .Tema => {
+            let a = s.ajustes.clone()
+            a.oscuro = !a.oscuro
+            ajustar(e, mut s, a)
+        }
+        .AbrirAjustes => { if !s.guardando {
+            s.editando = false
+            s.forma = Forma {}
+            s.ajustando = true
+        } }
+        .CerrarAjustes => s.ajustando = false
+        .Ajustar { ajustes } => ajustar(e, mut s, ajustes)
+        .UsarCarpeta => {
+            let a = s.ajustes.clone()
+            a.carpeta = s.local.ruta.clone()
+            ajustar(e, mut s, a)
+        }
+        .Transferir { lado } => transferir(mut s, lado)
+        .Decidir { como } => encolar(mut s, como)
+        .CancelarTarea { id } => cancelar_tarea(mut s, id)
+        .Reintentar { id } => reintentar(mut s, id)
+        .QuitarTarea { id } => s.tareas.retain { t => t.id != id || !t.terminada() }
+        .Limpiar => s.tareas.retain { t => !(t.estado == .Lista || t.estado == .Cancelada) }
+        .Latido => {
+            latir(mut s)
+            vigilar(mut s)
+        }
+        .AbrirArchivo { lado, nombre } => {
+            let programa = s.preferido(nombre)
+            let hay = !programa.is_empty() && (std.sys.Fs.exists(programa) catch { std.sys.IoError { .. } => false })
+            if hay { abrir_archivo(e, mut s, lado, nombre, programa) } else { elegir_programa(e, mut s, lado, nombre) }
+        }
+        .AbrirCon { lado, nombre } => elegir_programa(e, mut s, lado, nombre)
+        .BuscarPrograma { texto } => { if s.eleccion.clone() is .Some(x) {
+            let y = x.clone()
+            y.consulta = move texto
+            s.eleccion = .Some(move y)
+        } }
+        .UsarPrograma { id } => {
+            let x = s.eleccion.clone() ?? return
+            s.eleccion = .None
+            let a = s.ajustes.clone()
+            let extension = cliente.programas.extension(x.nombre)
+            a.programas.retain { p => p.extension != extension }
+            a.programas.push(cliente.programas.Preferido { extension, programa: id.clone() })
+            ajustar(e, mut s, a)
+            abrir_archivo(e, mut s, x.lado, x.nombre, id)
+        }
+        .CerrarEleccion => s.eleccion = .None
+        .ResolverEdicion { id, sube } => resolver(mut s, id, sube)
+        .TerminarEdicion => soltar_ediciones(mut s)
+        .NuevaCarpeta { lado } => { if s.trabajo.is_empty() {
+            nueva_carpeta(mut s, lado)
+            cmds.focus(cliente.vista.id_nombre())
+        } }
+        .Renombrar { lado } => { if s.trabajo.is_empty() {
+            pedir_nombre(mut s, lado)
+            if s.modo is .Nombre { .. } { cmds.focus(cliente.vista.id_nombre()) }
+        } }
+        .PedirBorrado { lado } => { if s.trabajo.is_empty() { pedir_borrado(mut s, lado) } }
+        .Nombrar { texto } => {
+            s.texto = texto.clone()
+            s.pega = ""
+        }
+        .Confirmar => {
+            if s.modo is .Ruta { lado } {
+                let ruta = cliente.panel.limpiar(s.texto)
+                if lado == .Local {
+                    if ruta.is_empty() { ruta = s.casa.clone() }
+                    ruta = cliente.ajustes.carpeta_inicial(cliente.ajustes.Ajustes { carpeta: ruta.clone() }, s.casa)
+                } else if ruta == "~" { ruta = "" } else if ruta.starts_with("~/") { ruta = ruta[2..ruta.len()].clone() }
+                en_panel(e, mut s, lado, .Ir { ruta }, mut c, mut ayudas)
+                return
+            }
+            if confirmar(mut s) is .Some(lado) { refrescar(e, mut s, lado, mut c) } }
+        .Dejar => {
+            s.modo = .Normal
+            s.envio = .None
+        }
+        .Canal { operar } => {
+            if operar {
+                if recoger(mut s.operar, mut c.operar) is .Some(r) { if operado(mut s, r) { refrescar(e, mut s, .Remoto, mut c) } }
+            } else if recoger(mut s.seguir, mut c.seguir) is .Some(r) {
+                if seguir(mut s, r) is .Some(lado) { refrescar(e, mut s, lado, mut c) }
+            }
+        }
+        .Ayuda => atender_ayudas(e, mut s, mut c, mut ayudas)
+        .Menu { lado, nombre, x, y } => {
+            s.foco = lado
+            let ya = if lado == .Local { s.local.elegidos.contains(nombre) } else { s.remoto.elegidos.contains(nombre) }
+            if !ya && !nombre.is_empty() { en_panel(e, mut s, lado, .Elegir { nombre, sumar: false }, mut c, mut ayudas) }
+            s.menu = .Some(Menu { lado, x, y })
+        }
+        .CerrarMenu => {}
+        .MenuTexto { campo, valor, secreto } => s.menu_texto = .Some(MenuTexto { campo, valor: move valor, secreto })
+        .HacerTexto { orden } => {
+            cmds.focus(orden.campo)
+            s.por_hacer = .Some(move orden)
+        }
+        .Arrastrar { lado } => s.arrastre = .Some(lado)
+        .Tomar { lado, nombre, x, y } => {
+            let ya = if lado == .Local { s.local.elegidos.contains(nombre) } else { s.remoto.elegidos.contains(nombre) }
+            if !ya { en_panel(e, mut s, lado, .Elegir { nombre: nombre.clone(), sumar: false }, mut c, mut ayudas) }
+            s.foco = lado
+            s.tomar(lado, nombre, x, y)
+        }
+        .Soltar { lado, dentro } => { if s.soltar(dentro) { transferir(mut s, lado) } }
+        .Mover { filas, caben } => {
+            let otro_lado = otro(s.foco)
+            if s.foco == .Local { s.local.avanzar(filas, caben) } else { s.remoto.avanzar(filas, caben) }
+            if otro_lado == .Local { s.local.elegidos = [] } else { s.remoto.elegidos = [] }
+            if s.trabajo.is_empty() { s.modo = .Normal }
+        }
+        .AbrirElegido => {
+            let v = s.panel(s.foco).seleccion()
+            let lado = s.foco
+            if v.len() != 1 { return }
+            let nombre = v[0].nombre.clone()
+            if v[0].carpeta { en_panel(e, mut s, lado, .Abrir { nombre }, mut c, mut ayudas) } else {
+                let programa = s.preferido(nombre)
+                let hay = !programa.is_empty() && (std.sys.Fs.exists(programa) catch { std.sys.IoError { .. } => false })
+                if hay { abrir_archivo(e, mut s, lado, nombre, programa) } else { elegir_programa(e, mut s, lado, nombre) }
+            }
+        }
+        .Superior => {
+            let lado = s.foco
+            let ruta = cliente.panel.superior(s.panel(lado).ruta)
+            en_panel(e, mut s, lado, .Ir { ruta }, mut c, mut ayudas)
+        }
+        .Foco { lado } => { if lado == .Local || s.conexion.is_some() { s.foco = lado } }
+        .Todo => {
+            if s.foco == .Local {
+                s.local.elegir_todo()
+                s.remoto.elegidos = []
+            } else {
+                s.remoto.elegir_todo()
+                s.local.elegidos = []
+            }
+        }
+        .CerrarAviso => s.aviso = ""
+        .Pista { de, texto, sitio } => s.pista = .Some(Pista { de, texto: move texto, sitio })
+        // Al pasar de un botón a otro, la salida del primero puede llegar después de la entrada al segundo.
+        .SinPista { de } => { if s.pista is .Some(p) { if p.de == de { s.pista = .None } } }
+        .Cerrar => s.modo = .Salida
+        .CerrarYa => {
+            soltar_ediciones(mut s)
+            cmds.quit()
+        }
+    }
+    if s.ajustes.limpiar { s.tareas.retain { t => t.estado != .Lista } }
+    if s.por_avisar {
+        s.por_avisar = false
+        let fallos: u64 = 0
+        for t in s.tareas { if t.estado == .Fallo { fallos += 1 } }
+        let g = cliente.servidores.Guardado { nombre: if fallos == 0 { "Todo se copió bien." } else { "$fallos con error." } }
+        encargar(mut s, mut ayudas, "avisar", g, "") catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje }
+    }
+    let a = empujar(e, mut s.seguir, mut c.seguir)
+    let b = empujar(e, mut s.operar, mut c.operar)
+    if !a.is_empty() || !b.is_empty() {
+        s.aviso = "$a$b"
+        s.trabajo = ""
+    }
+}
+
+/// Indica si cerrar la ventana cortaría algo.
+fn a_medias(s: Modelo) -> bool { cliente.transferencias.pendientes(s.tareas) > 0 || !s.trabajo.is_empty() || !s.ediciones.is_empty() }
+
+priv fn abandonar(move ayudas: Vec<Ayuda>) needs { std.sys.Process } {
+    (move ayudas).drain_with { move a =>
+        let Ayuda { hijo, .. } = move a
+        (move hijo).abort()
+    }
+}
+
+priv fn vaciar(move c: Colas) needs { std.sys.Net } {
+    let Colas { local, remoto, seguir, operar } = move c
+    cliente.motor.descartar(move local)
+    cliente.motor.descartar(move remoto)
+    cliente.motor.descartar(move seguir)
+    cliente.motor.descartar(move operar)
+}
+
+/// Estado mientras un campo cambia desde el menú, y mensajes que quedan por atender.
+priv struct Paso { s: Modelo, faltan: Vec<Msg> = [], ajustes: cliente.ajustes.Ajustes }
+
+/// Deja el texto nuevo en el estado, para que el campo conserve su cursor y su historial.
+priv fn anotar(mut x: Paso, move msg: Msg) {
+    match msg {
+        .Escribir { campo, texto } => {
+            if !x.s.guardando { escribir(mut x.s.forma, campo, texto) }
+            return
+        }
+        .Panel { lado, accion } => { if accion is .Filtrar { texto } {
+            if lado == .Local { x.s.local.consulta = texto.clone() } else { x.s.remoto.consulta = texto.clone() }
+        } }
+        .Nombrar { texto } => x.s.texto = texto.clone()
+        .BuscarPrograma { texto } => { if x.s.eleccion.clone() is .Some(y) { x.s.eleccion = .Some(Eleccion { consulta: texto.clone(), ..y.clone() }) } }
+        .Ajustar { ajustes } => x.s.ajustes = ajustes.clone()
+        _ => {}
+    }
+    x.faltan.push(move msg)
+}
+
+/// Tras cada vuelta de la ventana: doble clic, menú y órdenes de los campos de texto.
+priv fn textos(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayuda>, mut raton: cliente.seleccion.Raton, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+    let ahora = r.now_ns()
+    let seguir = false
+    let faltan: Vec<Msg> = []
+    let tomada = r.take_slot(ix)
+    if move tomada is .Some(w) {
+        defer r.restore_slot(ix, move w)
+        let cambio: Option<(ui.Id, ui.FieldChange)> = .None
+        if cliente.seleccion.mirar(mut raton, w, ahora) is .Some(id) { cambio = .Some((id, cliente.seleccion.marcar(0, 1_000_000))) }
+        if s.menu_texto.clone() is .Some(m) { if !m.listo {
+            let n = m.clone()
+            cliente.seleccion.situar(mut n, w)
+            s.menu_texto = .Some(move n)
+            w.session.scene.invalidate()
+            seguir = true
+        } }
+        if s.por_hacer.clone() is .Some(o) {
+            seguir = true
+            if w.session.scene.focused() == o.campo && w.session.scene.field_route(o.campo) is .Some(_) {
+                s.por_hacer = .None
+                cambio = .Some((o.campo, cliente.seleccion.cambio(o, w.sh.host_handle())))
+            } else {
+                // El campo pudo desaparecer con el cambio de pantalla.
+                s.por_hacer = if o.vueltas < 60 { .Some(cliente.seleccion.Orden { vueltas: o.vueltas + 1, ..o.clone() }) } else { .None }
+            }
+        }
+        if move cambio is .Some(par) {
+            let (id, que) = move par
+            // El cierre no puede tocar variables de fuera ni las colas: anota el texto y el resto se hace después.
+            let paso = Paso { ajustes: s.ajustes.clone(), s: std.mem.replace(mut s, Modelo { tema: s.tema.clone(), local: cliente.panel.Panel {}, remoto: cliente.panel.Panel {} }) }
+            let _ = w.session.scene.edit_field_with(mut paso, id, que, { x, mut v => cliente.vista.dibujar(x.s, mut v) }, { mut x, move msg, move cmds =>
+                anotar(mut x, move msg)
+                cmds
+            })
+            let Paso { s: s2, faltan: f2, ajustes } = move paso
+            s = move s2
+            // `ajustar` compara con los anteriores para saber qué aplicar.
+            s.ajustes = move ajustes
+            faltan = move f2
+            seguir = true
+        }
+    }
+    for m in faltan { r.send(mut s, ui.app.MAIN, m.clone(), { mut s, move msg, mut cmds => actualizar(e, mut s, mut c, mut ayudas, move msg, mut cmds) }) }
+    if seguir { r.wake_now() }
+}
+
+priv fn ventana(e: Entorno, mut s: Modelo) -> u8 needs { ui.WindowHost, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let c = Colas { local: Vec.new_linear(), remoto: Vec.new_linear(), seguir: Vec.new_linear(), operar: Vec.new_linear() }
+    defer vaciar(move c)
+    let ayudas: Vec<Ayuda> = Vec.new_linear()
+    defer abandonar(move ayudas)
+    pedir(e, mut s.local, cliente.motor.este_equipo(), mut c.local)
+    limitar(mut s)
+    let fallo = empujar(e, mut s.seguir, mut c.seguir)
+    if !fallo.is_empty() { s.aviso = fallo }
+    let raton = cliente.seleccion.Raton {}
+    while r.next(mut s,
+        { s, mut sh =>
+            let spec = ui.app.WindowSpec { theme: if s.tema.is_dark() { .Dark } else { .Light }, ..ui.app.WindowSpec.standard(1240.0, 780.0) }
+            sh.window_with(ui.app.MAIN, "Artery", spec)
+            if s.local.espera is .Some(fd) { sh.fd(fd, .Llego { lado: .Local }) }
+            if s.remoto.espera is .Some(fd) { sh.fd(fd, .Llego { lado: .Remoto }) }
+            if s.seguir.espera is .Some(fd) { sh.fd(fd, .Canal { operar: false }) }
+            if s.operar.espera is .Some(fd) { sh.fd(fd, .Canal { operar: true }) }
+            if s.ayudas > 0 { sh.every("ayuda", std.time.millis(50), .Ayuda) }
+            if cliente.transferencias.activas(s.tareas) > 0 || !s.ediciones.is_empty() { sh.every("latido", std.time.millis(400), .Latido) }
+            if a_medias(s) { sh.on_close(.Cerrar) }
+        },
+        { _, s, mut v => cliente.vista.dibujar(s, mut v) },
+        { mut s, move msg, mut cmds => actualizar(e, mut s, mut c, mut ayudas, move msg, mut cmds) }
+    ) { textos(e, mut s, mut c, mut ayudas, mut raton, mut r) }
+    0
+}
+
+/// Proceso ayudante: lee un encargo, lo hace y escribe la respuesta.
+priv fn ayudar() -> u8 needs { std.sys.Stdio, std.sys.Process } {
+    let leido = std.sys.Stdio.read_all_bytes(65536) catch { std.sys.IoError { .. } => return 1 }
+    let texto = leido.to_str() catch { std.Malformed { .. } => return 1 }
+    std.sys.Stdio.write_out(std.bytes.of_str(cliente.servidores.atender(texto))) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        if std.os.args().contains("--ayudante") { return ayudar() }
+        let casa = std.sys.Env.var_non_empty("HOME") ?? "/"
+        let rclone = std.sys.Env.var_non_empty("CLIENTE_RCLONE") ?? "$casa/.local/opt/rclone-1.76.1/rclone"
+        let (hijo, sesion) = cliente.motor.arrancar(rclone) catch { cliente.motor.Fallo { mensaje } => {
+            std.sys.Stdio.eprintln(mensaje)
+            return 1
+        } }
+        defer (move hijo).abort()
+        let problema = ""
+        cliente.servidores.mudar(casa) catch { cliente.motor.Fallo { mensaje } => problema = mensaje }
+        let ajustes = cliente.ajustes.cargar(casa) catch { cliente.motor.Fallo { mensaje } => {
+            problema = mensaje
+            cliente.ajustes.Ajustes {}
+        } }
+        let s = Modelo { tema: tema(ajustes), local: cliente.panel.Panel { ruta: cliente.ajustes.carpeta_inicial(ajustes, casa), ocultos: ajustes.ocultos }
+            remoto: cliente.panel.Panel { ocultos: ajustes.ocultos }, aviso: problema }
+        s.ajustes = move ajustes
+        s.casa = casa.clone()
+        s.habituales = cliente.ajustes.carpetas_usuario(std.sys.Fs.read_text("$casa/.config/user-dirs.dirs") catch {
+            std.sys.IoError { .. } => ""
+            std.Malformed { .. } => ""
+        }, casa)
+        s.servidores = cliente.servidores.cargar(casa) catch { cliente.motor.Fallo { mensaje } => {
+            s.aviso = mensaje
+            []
+        } }
+        ventana(Entorno { sesion: move sesion, casa, datos: std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "" }, mut s)
+    }
+}

@@ -1,0 +1,136 @@
+/// Cola de transferencias. Solo reglas: qué se copia, con qué nombre y en qué estado está.
+namespace cliente.transferencias
+
+@derive(Copy, Eq)
+pub enum Estado { Espera, Activa, Lista, Fallo, Cancelada }
+
+@derive(Copy, Eq)
+pub enum Choque { Reemplazar, Omitir, Ambos }
+
+pub struct Tarea {
+    pub id: u64
+    pub nombre: str
+    pub carpeta: bool
+    pub sube: bool
+    pub origen: cliente.motor.Servidor
+    pub ruta_origen: str
+    pub destino: cliente.motor.Servidor
+    pub carpeta_destino: str
+    pub nombre_destino: str
+    pub estado: Estado = .Espera
+    pub intento: u64 = 0
+    /// Número del trabajo en rclone. Cero hasta que responde.
+    pub trabajo: i64 = 0
+    pub hechos: i64 = 0
+    pub total: i64 = 0
+    pub velocidad: i64 = 0
+    pub error: str = ""
+    /// Escribe dentro del archivo que ya existe. Crear otro en su lugar cambiaría dueño y permisos.
+    pub en_sitio: bool = false
+}
+
+/// Copia siempre. Sin esto, rclone omite los archivos que cree iguales, y en FTP solo compara el tamaño.
+@derive(std.Json)
+priv struct Ajustes { IgnoreTimes: bool = true, Inplace: bool = false }
+
+@derive(std.Json)
+priv struct Copia {
+    srcFs: cliente.motor.Servidor
+    srcRemote: str
+    dstFs: cliente.motor.Servidor
+    dstRemote: str
+    @std.Json(rename: "_async") aparte: bool = true
+    @std.Json(rename: "_group") grupo: str
+    @std.Json(rename: "_config") ajustes: Ajustes = Ajustes {}
+}
+
+@derive(std.Json)
+priv struct CopiaCarpeta {
+    srcFs: cliente.motor.Servidor
+    dstFs: cliente.motor.Servidor
+    createEmptySrcDirs: bool = true
+    @std.Json(rename: "_async") aparte: bool = true
+    @std.Json(rename: "_group") grupo: str
+    @std.Json(rename: "_config") ajustes: Ajustes = Ajustes {}
+}
+
+/// Llamada pendiente a rclone.
+pub struct Llamada { pub metodo: str, pub json: str }
+
+pub fn Tarea.grupo(t: Tarea) -> str { "t${t.id}-${t.intento}" }
+
+pub fn Tarea.ruta_destino(t: Tarea) -> str { cliente.panel.unir(t.carpeta_destino, t.nombre_destino) }
+
+pub fn Tarea.terminada(t: Tarea) -> bool { !(t.estado == .Espera || t.estado == .Activa) }
+
+/// Porcentaje de 0 a 100, o vacío si aún no se sabe el total.
+pub fn Tarea.parte(t: Tarea) -> Option<f32> {
+    if t.total <= 0 { return .None }
+    .Some(std.f32.clamp(t.hechos.to_f32() * 100.0 / t.total.to_f32(), 0.0, 100.0))
+}
+
+/// Cómo se le pide a rclone esta copia.
+pub fn Tarea.llamada(t: Tarea) -> Llamada {
+    if t.carpeta {
+        let c = CopiaCarpeta { srcFs: cliente.motor.enraizar(t.origen, t.ruta_origen), dstFs: cliente.motor.enraizar(t.destino, t.ruta_destino()), grupo: t.grupo(), ajustes: Ajustes { Inplace: t.en_sitio } }
+        return Llamada { metodo: "sync/copy", json: std.json.encode(c) }
+    }
+    let a = cliente.motor.ubicar(t.origen, t.ruta_origen)
+    let b = cliente.motor.ubicar(t.destino, t.ruta_destino())
+    Llamada { metodo: "operations/copyfile", json: std.json.encode(Copia { srcFs: a.servidor.clone(), srcRemote: a.ruta.clone(), dstFs: b.servidor.clone(), dstRemote: b.ruta.clone(), grupo: t.grupo(), ajustes: Ajustes { Inplace: t.en_sitio } }) }
+}
+
+/// Primer nombre libre del tipo `foto (2).jpg`.
+pub fn nombre_libre(nombre: str, carpeta: bool, ocupados: Vec<str>) -> str {
+    if !ocupados.contains(nombre) { return nombre.clone() }
+    let corte = nombre.len()
+    if !carpeta { for i in 1..nombre.len() { if nombre.byte(i) == '.' { corte = i } } }
+    let base = nombre[0..corte].clone()
+    let extension = nombre[corte..nombre.len()].clone()
+    let n: u64 = 2
+    while ocupados.contains("$base ($n)$extension") { n += 1 }
+    "$base ($n)$extension"
+}
+
+/// Problema de un nombre nuevo, o vacío si sirve.
+pub fn revisar_nombre(nombre: str) -> str {
+    if nombre.trim().is_empty() { return "Escribe un nombre." }
+    if nombre.contains("/") { return "El nombre no puede llevar /." }
+    if nombre == "." || nombre == ".." { return "Ese nombre está reservado." }
+    ""
+}
+
+pub fn activas(tareas: Vec<Tarea>) -> u64 {
+    let n: u64 = 0
+    for t in tareas { if t.estado == .Activa { n += 1 } }
+    n
+}
+
+pub fn pendientes(tareas: Vec<Tarea>) -> u64 {
+    let n: u64 = 0
+    for t in tareas { if !t.terminada() { n += 1 } }
+    n
+}
+
+/// Frase con el estado de la cola.
+pub fn resumen(tareas: Vec<Tarea>) -> str {
+    let listas: u64 = 0
+    let fallos: u64 = 0
+    for t in tareas {
+        if t.estado == .Lista { listas += 1 }
+        if t.estado == .Fallo { fallos += 1 }
+    }
+    let en = pendientes(tareas)
+    let s = ""
+    if en > 0 { s.push("$en en curso") }
+    if listas > 0 { s.push("${if s.is_empty() { "" } else { ", " }}$listas ${if listas == 1 { "lista" } else { "listas" }}") }
+    if fallos > 0 { s.push("${if s.is_empty() { "" } else { ", " }}$fallos con error") }
+    s
+}
+
+/// Indica si `nombre` es el temporal de una copia en marcha.
+pub fn es_temporal(tareas: Vec<Tarea>, nombre: str) -> bool {
+    if !nombre.ends_with(".partial") { return false }
+    for t in tareas { if t.estado == .Activa && nombre.starts_with("${t.nombre_destino}.") { return true } }
+    false
+}

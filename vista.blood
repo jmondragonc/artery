@@ -1,0 +1,862 @@
+/// Dibujo de la ventana con piezas de PoraUI.
+namespace cliente.vista
+
+const ALTO_FILA: f32 = 28.0
+/// Azul de las carpetas, para distinguirlas de los archivos de un vistazo.
+priv fn tinta_carpeta(t: poraui.theme.Theme) -> poraui.core.RgbaColor { if t.is_dark() { poraui.core.RgbaColor { r: 0.15, g: 0.45, b: 0.90 } } else { poraui.core.RgbaColor { r: 0.03, g: 0.22, b: 0.65 } } }
+
+priv fn letra(c: poraui.core.RgbaColor, puntos: f32, cara: u8) -> ui.Style {
+    ui.Style { color: .Some(poraui.ink(c)), font: ui.Font { size_pt: puntos, face: cara, explicit_face: true } }
+}
+
+priv fn accion(lado: cliente.Lado, move a: cliente.Accion) -> cliente.Msg { .Panel { lado, accion: move a } }
+
+/// Recorta `texto` por el medio hasta que quepa. Así la extensión sigue a la vista.
+priv fn recortar(mut v: ui.View<cliente.Msg>, texto: str, ancho: f32, letra: ui.Font) -> str {
+    if v.measure_text(texto, letra) <= ancho { return texto.clone() }
+    let cortes: Vec<u64> = []
+    for i in 0..texto.len() { if texto.is_char_boundary(i) { cortes.push(i) } }
+    let n = cortes.len()
+    let cola = if n > 16 { texto[cortes[n - 8]..texto.len()].clone() } else { "" }
+    let bajo: u64 = 0
+    let alto = n
+    while bajo + 1 < alto {
+        let medio = (bajo + alto) / 2
+        if v.measure_text("${texto[0..cortes[medio]]}…$cola", letra) <= ancho { bajo = medio } else { alto = medio }
+    }
+    "${texto[0..cortes[bajo]]}…$cola"
+}
+
+priv fn una_linea(mut v: ui.View<cliente.Msg>, clave: str, texto: str, ancho: f32, estilo: ui.Style) {
+    let corto = recortar(mut v, texto, std.f32.max(24.0, ancho), estilo.font)
+    v.text_box(clave, corto, .Fill, .Hug, v.style(estilo))
+}
+
+/// Ancho de cada panel con la ventana actual.
+priv fn ancho_panel(mut v: ui.View<cliente.Msg>) -> f32 { (v.width() - 1.0) / 2.0 }
+
+/// Botón de la barra lateral, alineado a la izquierda.
+priv fn entrada_lateral(mut v: ui.View<cliente.Msg>, clave: str, texto: str, icono: poraui.theme.IconName, activa: bool, t: poraui.theme.Theme, move msg: cliente.Msg) {
+    let fondo: Option<ui.Color> = if activa { .Some(poraui.ink(t.soft(.Accent, false))) } else { .None }
+    let tinta = if activa { t.soft_foreground(.Accent) } else { t.foreground }
+    let base = ui.Style { radius: 10.0, bg: fondo, hover_bg: .Some(poraui.ink(if activa { t.soft(.Accent, true) } else { t.fill })) }
+    v.row(clave, ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(base) }) { mut v =>
+        poraui.pora_icon(mut v, "icono", icono, 18.0, tinta, "", 1.75)
+        una_linea(mut v, "texto", texto, if texto.len() > 24 { 330.0 } else { 170.0 }, letra(tinta, t.font_sm, if activa { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }))
+    }
+    v.on_click(move msg)
+    v.describe(0, texto)
+}
+
+/// Alto de la lista de transferencias.
+fn alto_cola(n: u64) -> f32 { if n == 0 { 0.0 } else { 42.0 + std.num.min(n, 3u64).to_f32() * 40.0 } }
+
+/// Alto del aviso, si lo hay.
+fn alto_aviso(s: cliente.Modelo) -> f32 { if s.aviso.is_empty() { 0.0 } else { 84.0 + (s.aviso.len() / 110).to_f32() * 24.0 } }
+
+/// Filas que caben en un panel con la altura actual de la ventana.
+pub fn filas_visibles(s: cliente.Modelo, alto: f32) -> u64 {
+    std.f32.max(1.0, std.f32.floor((alto - 212.0 - alto_cola(s.tareas.len()) - alto_aviso(s)) / ALTO_FILA)).to_u64()
+}
+
+/// Botón cuya explicación está a la vista, si hay alguno.
+priv fn visto(s: cliente.Modelo) -> ui.Id { if s.pista is .Some(p) { p.de } else { ui.Id.none() } }
+
+/// Explica lo último dibujado cuando el puntero o el foco llegan a él.
+priv fn explicar(mut v: ui.View<cliente.Msg>, visto: ui.Id, texto: str) {
+    let de = v.last_id()
+    let que = texto.clone()
+    poraui.hover_target(mut v, visto == de) { e => if e is .Enter { rect } { .Pista { de, texto: que.clone(), sitio: rect } } else { .SinPista { de } } }
+}
+
+/// Botón pequeño de solo icono, con su explicación. Apagado no responde.
+priv fn mando(mut v: ui.View<cliente.Msg>, visto: ui.Id, clave: str, texto: str, icono: poraui.theme.IconName, puede: bool, activo: bool, t: poraui.theme.Theme, move msg: cliente.Msg) {
+    poraui.button(mut v, clave, texto, t, poraui.Button { variant: if activo { .Tertiary } else { .Ghost }, icon: .Some(icono), icon_only: true, size: .Sm, disabled: !puede }, move msg)
+    explicar(mut v, visto, texto)
+}
+
+/// Franja superior: a qué se está conectado, búsqueda en el panel activo y ajustes.
+priv fn superior(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
+    let visto = visto(s)
+    let t = s.tema
+    v.row("superior", ui.Box { h: .Fixed(48.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)) }) }) { mut v =>
+        if s.abierto() is .Some(g) {
+            poraui.button(mut v, "servidores", "Desconectar", t, poraui.Button { variant: .Outline, size: .Sm, icon: .Some(.Unplug) }, .Servidores)
+            explicar(mut v, visto, "Cerrar la conexión y volver a la lista de servidores")
+            v.text("nombre", recorte_simple(g.nombre), v.style(letra(t.foreground, t.font_sm, ui.FACE_SEMIBOLD)))
+            una_linea(mut v, "quien", if g.usuario.is_empty() { g.equipo.clone() } else { "${g.usuario}@${g.equipo}" }, v.width() - 720.0, letra(t.muted, 13.0, ui.FACE_REGULAR))
+        } else { v.spacer("hueco", .Fill, .Hug) }
+        if !s.ajustando {
+            let lado = s.foco
+            let p = if lado == .Local { s.local } else { s.remoto }
+            busqueda(mut v, "buscar", if lado == .Local { "Buscar en este equipo" } else { "Buscar en el servidor" }, p.consulta, t, poraui.Input { width: .Fixed(240.0), size: .Sm }) { move texto => accion(lado, .Filtrar { texto: move texto }) }
+        }
+        mando(mut v, visto, "ajustes", "Ajustes", .Settings, true, s.ajustando, t, if s.ajustando { .CerrarAjustes } else { .AbrirAjustes })
+        mando(mut v, visto, "tema", if t.is_dark() { "Cambiar a modo claro" } else { "Cambiar a modo oscuro" }, .SunMoon, true, false, t, .Tema)
+    }
+    poraui.separator(mut v, "bajo-superior", .Horizontal, t)
+}
+
+/// Accesos directos a carpetas, encima de la ruta.
+priv fn lugares(mut v: ui.View<cliente.Msg>, s: cliente.Modelo, lado: cliente.Lado, ruta: str, t: poraui.theme.Theme) {
+    let todos = s.lugares(lado)
+    v.row("lugares", ui.Box { h: .Fixed(34.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in 0..todos.len() {
+            let aqui = todos[i].ruta == ruta
+            let base = ui.Style { radius: 6.0, bg: if aqui { .Some(poraui.ink(t.fill)) } else { .None }, hover_bg: .Some(poraui.ink(t.fill)) }
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(base) }) { mut v =>
+                poraui.pora_icon(mut v, "icono", if i == 0 { .House } else if todos[i].ruta == "/" { .HardDrive } else { .Folder }, 14.0, t.muted, "", 1.75)
+                v.text("texto", recorte_simple(todos[i].texto), v.style(letra(t.foreground, 13.0, ui.FACE_REGULAR)))
+            }
+            v.on_click(accion(lado, .Ir { ruta: todos[i].ruta.clone() }))
+            v.describe(0, "Ir a ${todos[i].texto}")
+            explicar(mut v, visto(s), if todos[i].ruta.is_empty() { "Carpeta personal en el servidor" } else { "Ir a ${todos[i].ruta}" })
+        }
+    }
+}
+
+/// Atrás, adelante, subir y la ruta completa, con cada tramo pulsable.
+priv fn ruta(mut v: ui.View<cliente.Msg>, visto: ui.Id, lado: cliente.Lado, p: cliente.panel.Panel, fijada: bool, foco: bool, t: poraui.theme.Theme) {
+    v.row("ruta", ui.Box { h: .Fixed(38.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        mando(mut v, visto, "atras", "Carpeta anterior (Alt+Izquierda)", .ArrowLeft, !p.atras.is_empty(), false, t, accion(lado, .Atras))
+        mando(mut v, visto, "adelante", "Carpeta siguiente (Alt+Derecha)", .ArrowRight, !p.adelante.is_empty(), false, t, accion(lado, .Adelante))
+        mando(mut v, visto, "subir", "Subir a la carpeta que contiene a esta (Retroceso)", .ArrowUp, p.ruta != "/", false, t, accion(lado, .Ir { ruta: cliente.panel.superior(p.ruta) }))
+        let todas = cliente.panel.migas(p.ruta)
+        // Caben tantos tramos finales como deje el ancho. La raíz y la carpeta actual siempre están.
+        let hueco = ancho_panel(mut v) - 300.0
+        let tipo = letra(t.muted, 13.0, ui.FACE_REGULAR)
+        let desde = todas.len() - 1
+        let usado = v.measure_text(recorte_simple(todas[desde].texto), tipo.font) + 60.0
+        while desde > 1 {
+            let mas = v.measure_text(recorte_simple(todas[desde - 1].texto), tipo.font) + 28.0
+            if usado + mas > hueco { break }
+            usado += mas
+            desde -= 1
+        }
+        v.row("migas", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            for i in 0..todas.len() {
+                if i > 0 && i < desde { continue }
+                if i > 0 { poraui.pora_icon(mut v, "sep$i", .ChevronRight, 12.0, t.muted, "") }
+                if i > 0 && i == desde && desde > 1 {
+                    v.text("puntos", " … ", v.style(tipo))
+                    poraui.pora_icon(mut v, "sep-puntos", .ChevronRight, 12.0, t.muted, "")
+                }
+                let actual = i + 1 == todas.len()
+                let color = if actual && foco { t.accent } else if actual { t.foreground } else { t.muted }
+                v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(poraui.ink(t.fill)) }) }) { mut v =>
+                    if i == 0 { poraui.pora_icon(mut v, "raiz", if lado == .Local { .HardDrive } else { .Server }, 15.0, color, "", 1.75) }
+                    else { v.text("texto", recorte_simple(todas[i].texto), v.style(letra(color, 13.0, if actual { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }))) }
+                }
+                v.on_click(accion(lado, .Ir { ruta: todas[i].ruta.clone() }))
+                if i + 1 < todas.len() { explicar(mut v, visto, if todas[i].ruta.is_empty() { "Carpeta personal en el servidor" } else { "Ir a ${todas[i].ruta}" }) }
+                v.describe(0, if i == 0 { "Ir a la raíz" } else { "Ir a ${todas[i].texto}" })
+            }
+        }
+        mando(mut v, visto, "ir", "Escribir una ruta para ir a ella (Ctrl+L)", .FolderInput, true, false, t, .PedirRuta { lado })
+        mando(mut v, visto, "fijar", if fijada { "Quitar esta carpeta de los accesos de arriba" } else { "Fijar esta carpeta en los accesos de arriba" }, if fijada { .PinOff } else { .Pin }, true, fijada, t, .Fijar { lado })
+        mando(mut v, visto, "carpeta", "Nueva carpeta (Ctrl+N)", .FolderPlus, true, false, t, .NuevaCarpeta { lado })
+        mando(mut v, visto, "ocultos", if p.ocultos { "Esconder archivos ocultos" } else { "Mostrar archivos ocultos" }, .Eye, true, p.ocultos, t, accion(lado, .Ocultos))
+        mando(mut v, visto, "recargar", "Recargar (F5)", .RotateCw, true, false, t, accion(lado, .Recargar))
+    }
+}
+
+priv fn cabecera(mut v: ui.View<cliente.Msg>, clave: str, titulo: str, lado: cliente.Lado, p: cliente.panel.Panel, columna: cliente.panel.Columna, ancho: ui.Sizing, t: poraui.theme.Theme) {
+    let estilo = ui.Style { hover_color: .Some(poraui.ink(t.foreground)), inherit_hover: true, ..letra(t.muted, t.font_xs, ui.FACE_MEDIUM) }
+    v.row(clave, ui.Box { w: ancho, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        v.text("texto", titulo, v.style(estilo))
+        if p.columna == columna { poraui.pora_icon(mut v, "orden", if p.descendente { .ChevronDown } else { .ChevronUp }, 12.0, t.muted, "") }
+    }
+    v.on_click(accion(lado, .Ordenar { columna }))
+}
+
+/// Archivo que está llegando a esta carpeta, con su avance.
+priv fn fila_que_llega(mut v: ui.View<cliente.Msg>, x: cliente.transferencias.Tarea, t: poraui.theme.Theme) {
+    v.row("llega${x.id}", ui.Box { h: .Fixed(ALTO_FILA), gap: 10.0, align: .Center, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v =>
+        poraui.pora_icon(mut v, "icono", if x.carpeta { .Folder } else { .File }, 18.0, t.muted, "", 1.75)
+        una_linea(mut v, "nombre", x.nombre_destino, ancho_panel(mut v) - 280.0, letra(t.muted, t.font_sm, ui.FACE_REGULAR))
+        barra_avance(mut v, "avance", x, 210.0, t)
+    }
+}
+
+priv fn fila(mut v: ui.View<cliente.Msg>, visto: ui.Id, ix: u64, lado: cliente.Lado, e: cliente.motor.Entrada, elegida: bool, foco: bool, presa: Option<cliente.Presa>, t: poraui.theme.Theme) {
+    // La selección del panel activo va a pleno color; la del otro, apagada.
+    let plena = elegida && foco
+    let fondo: Option<ui.Color> = if plena { .Some(poraui.ink(t.accent)) } else if elegida { .Some(poraui.ink(t.surface_tertiary)) } else { .None }
+    let base = ui.Style { bg: fondo, hover_bg: if elegida { fondo } else { .Some(poraui.ink(t.fill)) } }
+    let tinta = if plena { t.accent_foreground } else { t.foreground }
+    let tenue = if plena { t.accent_foreground } else { t.muted }
+    let nombre = e.nombre.clone()
+    let carpeta = e.carpeta
+    v.row_ix(ix, ui.Box { h: .Fixed(ALTO_FILA), align: .Center, style: v.style(base) }) { mut v =>
+      v.row("datos", ui.Box { h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 4.0 } }) { mut v =>
+        poraui.pora_icon(mut v, "icono", if carpeta { .Folder } else { .File }, 16.0, if carpeta && !plena { tinta_carpeta(t) } else { tenue }, "", 2.0)
+        una_linea(mut v, "nombre", e.nombre, ancho_panel(mut v) - 304.0, letra(tinta, t.font_sm, ui.FACE_REGULAR))
+        v.text_box("bytes", if carpeta { "" } else { cliente.panel.tamano(e.bytes) }, .Fixed(76.0), .Hug, v.style(letra(tenue, 13.0, ui.FACE_REGULAR)))
+        let fecha = if e.fecha.len() >= 16 { e.fecha[0..16].clone().replace("T", " ") } else { "" }
+        v.text_box("fecha", fecha, .Fixed(120.0), .Hug, v.style(letra(tenue, 13.0, ui.FACE_REGULAR)))
+      }
+        let mitad = v.width() / 2.0
+        v.on_input { move ev =>
+            // El evento llega relativo a la fila; el menú y el arrastre necesitan la posición en la ventana.
+            let x = ev.rect.x + ev.x
+            let y = ev.rect.y + ev.y
+            match ev.kind {
+                .Down { button, clicks } => {
+                    if button == .Right { return .Send(.Menu { lado, nombre: nombre.clone(), x, y }) }
+                    if clicks >= 2 { return .Send(if carpeta { accion(lado, .Abrir { nombre: nombre.clone() }) } else { .AbrirArchivo { lado, nombre: nombre.clone() } }) }
+                    if ev.mods.shift { return .Send(accion(lado, .Extender { nombre: nombre.clone() })) }
+                    if ev.mods.ctrl { return .Send(accion(lado, .Elegir { nombre: nombre.clone(), sumar: true })) }
+                    .Send(.Tomar { lado, nombre: nombre.clone(), x, y })
+                }
+                .Move => {
+                    let p = presa.clone() ?? return .Pass
+                    if std.f32.abs(x - p.x) + std.f32.abs(y - p.y) > 8.0 { .Send(.Arrastrar { lado }) } else { .Take }
+                }
+                .Up { .. } => {
+                    if presa.is_none() { return .Pass }
+                    .Send(.Soltar { lado, dentro: if lado == .Local { x > mitad } else { x < mitad } })
+                }
+                .Cancel => if presa.is_some() { .Send(.Soltar { lado, dentro: false }) } else { .Pass }
+                .Key { key, .. } => {
+                    if key == .Enter && !carpeta { return .Send(.AbrirArchivo { lado, nombre: nombre.clone() }) }
+                    if key == .Enter { return .Send(accion(lado, .Abrir { nombre: nombre.clone() })) }
+                    if key == .Space { return .Send(accion(lado, .Elegir { nombre: nombre.clone(), sumar: true })) }
+                    .Pass
+                }
+                _ => .Pass
+            }
+        }
+        v.describe(0, e.nombre)
+        // Entrar con un solo clic, para quien no adivine el doble.
+        v.row("entrar", ui.Box { w: .Fixed(28.0), h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: if carpeta { .Some(poraui.ink(t.surface_tertiary)) } else { .None } }) }) { mut v =>
+            if carpeta { poraui.pora_icon(mut v, "flecha", .ChevronRight, 14.0, tenue, "") }
+        }
+        if carpeta {
+            v.on_click(accion(lado, .Abrir { nombre: e.nombre.clone() }))
+            v.describe(0, "Abrir ${e.nombre}")
+            explicar(mut v, visto, "Entrar en la carpeta")
+        }
+    }
+}
+
+priv fn panel(mut v: ui.View<cliente.Msg>, clave: str, s: cliente.Modelo, lado: cliente.Lado, p: cliente.panel.Panel, caben_todas: u64, t: poraui.theme.Theme) {
+    let llegan = que_llegan(s, lado)
+    let recibe = s.arrastre == .Some(cliente.otro(lado))
+    let presa = s.presa.clone()
+    let foco = s.foco == lado
+    let caben = if caben_todas > llegan.len() { caben_todas - llegan.len() } else { 1u64 }
+    let marco = ui.Style { bg: .Some(poraui.ink(t.surface)), clip_children: true, border: if recibe { .Some(poraui.ink(t.accent)) } else { .None }, border_w: if recibe { 2.0 } else { 0.0 } }
+    v.col(clave, ui.Box { h: .Fill, style: v.style(marco) }) { mut v =>
+        lugares(mut v, s, lado, p.ruta, t)
+        poraui.separator(mut v, "linea1", .Horizontal, t)
+        ruta(mut v, visto(s), lado, p, s.fijados(lado).contains(p.ruta), foco, t)
+        poraui.separator(mut v, "linea2", .Horizontal, t)
+        v.col("hoja", ui.Box { h: .Fill }) { mut v =>
+            v.row("cabecera", ui.Box { h: .Fixed(28.0), gap: 10.0, align: .Center, pad: ui.Insets { left: 40.0, right: 32.0 } }) { mut v =>
+                cabecera(mut v, "nombre", "Nombre", lado, p, .Nombre, .Fill, t)
+                cabecera(mut v, "bytes", "Tamaño", lado, p, .Bytes, .Fixed(76.0), t)
+                cabecera(mut v, "fecha", "Modificado", lado, p, .Fecha, .Fixed(120.0), t)
+            }
+            poraui.separator(mut v, "linea", .Horizontal, t)
+            if !p.error.is_empty() {
+                v.col("error", ui.Box { pad: ui.Insets.all(12.0), gap: 12.0 }) { mut v =>
+                    poraui.alert(mut v, "aviso", t, poraui.Alert { title: "No se pudo abrir la carpeta", description: p.error.clone(), color: .Danger }, .None)
+                    v.row("salidas", ui.Box { gap: 8.0 }) { mut v =>
+                        poraui.button(mut v, "otra", "Reintentar", t, poraui.Button { variant: .Outline }, accion(lado, .Recargar))
+                        if !p.atras.is_empty() { poraui.button(mut v, "volver", "Volver", t, poraui.Button { variant: .Outline }, accion(lado, .Atras)) }
+                    }
+                }
+            } else if p.cargando && p.entradas.is_empty() {
+                v.col("carga", ui.Box { pad: ui.Insets.all(32.0), align: .Center }) { mut v => poraui.description(mut v, "texto", "Cargando…", t) }
+            } else if p.visibles.is_empty() && llegan.is_empty() {
+                v.col("vacia", ui.Box { pad: ui.Insets.all(32.0), align: .Center }) { mut v =>
+                    poraui.description(mut v, "texto", if p.consulta.is_empty() { "Carpeta vacía" } else { "Nada coincide con la búsqueda" }, t)
+                }
+            }
+            if p.error.is_empty() {
+                v.col("filas", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    for x in llegan { fila_que_llega(mut v, x, t) }
+                    let fin = std.num.min(p.visibles.len(), p.primera + caben)
+                    for i in p.primera..fin {
+                        let e = p.entradas[p.visibles[i]]
+                        fila(mut v, visto(s), i, lado, e, p.elegidos.contains(e.nombre), foco, if presa is .Some(q) { if q.lado == lado && q.nombre == e.nombre { presa.clone() } else { .None } } else { .None }, t)
+                    }
+                }
+                v.on_input { move ev =>
+                    if ev.kind is .Down { button, .. } {
+                        if button == .Right { return .Send(.Menu { lado, nombre: "", x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }) }
+                        return .Send(.Foco { lado })
+                    }
+                    if ev.kind is .Wheel { dy, .. } {
+                        if dy == 0.0 { return .Pass }
+                        return .Send(accion(lado, .Rodar { filas: if dy > 0.0 { 3i64 } else { -3i64 }, caben }))
+                    }
+                    .Pass
+                }
+            }
+        }
+    }
+}
+
+/// Clic derecho en el campo recién dibujado: abre su menú.
+priv fn con_menu(mut v: ui.View<cliente.Msg>, clave: str, valor: str, secreto: bool) {
+    v.on_right_click(.MenuTexto { campo: v.scope_id().child(clave).child("edit"), valor: valor.clone(), secreto })
+}
+
+/// Campo de texto con menú de clic derecho.
+priv fn escribible(mut v: ui.View<cliente.Msg>, clave: str, pista: str, valor: str, t: poraui.theme.Theme, spec: poraui.Input, send: (move str) -> cliente.Msg) {
+    poraui.input(mut v, clave, pista, valor, t, spec, send)
+    con_menu(mut v, clave, valor, false)
+}
+
+/// Búsqueda con menú de clic derecho.
+priv fn busqueda(mut v: ui.View<cliente.Msg>, clave: str, pista: str, valor: str, t: poraui.theme.Theme, spec: poraui.Input, send: (move str) -> cliente.Msg) {
+    poraui.search_field(mut v, clave, pista, valor, t, spec, send)
+    con_menu(mut v, clave, valor, false)
+}
+
+priv fn campo(mut v: ui.View<cliente.Msg>, clave: str, titulo: str, pista: str, valor: str, c: cliente.Campo, t: poraui.theme.Theme) {
+    poraui.field(mut v, clave, titulo, false, t) { mut v =>
+        poraui.input(mut v, "campo", pista, valor, t, poraui.Input { secondary: true }) { move texto => .Escribir { campo: c, texto: move texto } }
+        con_menu(mut v, "campo", valor, c == .Contrasena)
+    }
+}
+
+priv fn opcion(mut v: ui.View<cliente.Msg>, clave: str, texto: str, activa: bool, t: poraui.theme.Theme, move msg: cliente.Msg) {
+    poraui.button(mut v, clave, texto, t, poraui.Button { variant: if activa { .Primary } else { .Outline } }, move msg)
+}
+
+priv fn formulario(s: cliente.Modelo, f: cliente.Forma, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let g = f.datos
+    let editando = !g.id.is_empty()
+    v.scroll("forma", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.col("centro", ui.Box { w: .Fixed(std.f32.min(560.0, ancho_panel(mut v) - 40.0)), gap: 16.0 }) { mut v =>
+            poraui.heading(mut v, "titulo", if editando { "Editar servidor" } else { "Nuevo servidor" }, t, .H4)
+            campo(mut v, "direccion", "Pega la dirección y rellenamos el resto", "sftp://usuario@servidor.com/carpeta", f.direccion, .Direccion, t)
+            poraui.card(mut v, "datos", t, poraui.Card { padding: 22.0, gap: 14.0, bordered: false }) { mut v =>
+                v.row("protocolo", ui.Box { gap: 8.0 }) { mut v =>
+                    opcion(mut v, "sftp", "SFTP", g.protocolo == .Sftp, t, .Protocolo { valor: .Sftp })
+                    opcion(mut v, "ftp", "FTP", g.protocolo == .Ftp, t, .Protocolo { valor: .Ftp })
+                    opcion(mut v, "ftps", "FTPS", g.protocolo == .Ftps, t, .Protocolo { valor: .Ftps })
+                }
+                if g.protocolo == .Ftp {
+                    poraui.alert(mut v, "inseguro", t, poraui.Alert { title: "FTP envía la contraseña sin cifrar", description: "Usa SFTP o FTPS si el servidor lo permite.", color: .Warning }, .None)
+                }
+                v.row("equipo", ui.Box { gap: 12.0 }) { mut v =>
+                    v.col("a", ui.Box {}) { mut v => campo(mut v, "servidor", "Servidor", "servidor.com", g.equipo, .Equipo, t) }
+                    v.col("b", ui.Box { w: .Fixed(110.0) }) { mut v => campo(mut v, "puerto", "Puerto", "22", g.puerto, .Puerto, t) }
+                }
+                v.row("quien", ui.Box { gap: 12.0 }) { mut v =>
+                    v.col("a", ui.Box {}) { mut v => campo(mut v, "usuario", "Usuario", "", g.usuario, .Usuario, t) }
+                    v.col("b", ui.Box {}) { mut v => campo(mut v, "carpeta", "Carpeta inicial (opcional)", "/var/www", g.carpeta, .Carpeta, t) }
+                }
+                if g.protocolo == .Sftp {
+                    v.row("acceso", ui.Box { gap: 8.0 }) { mut v =>
+                        opcion(mut v, "clave", "Clave SSH", g.acceso == .Clave, t, .Acceso { valor: .Clave })
+                        opcion(mut v, "agente", "Agente SSH", g.acceso == .Agente, t, .Acceso { valor: .Agente })
+                        opcion(mut v, "contrasena", "Contraseña", g.acceso == .Contrasena, t, .Acceso { valor: .Contrasena })
+                    }
+                    if g.acceso == .Clave {
+                        campo(mut v, "archivo", "Archivo de clave", "~/.ssh/id_ed25519", g.archivo_clave, .ArchivoClave, t)
+                        campo(mut v, "frase", "Frase de paso (solo si la clave tiene una)", if g.con_frase { "Sin cambios" } else { "" }, cliente.servidores.puntos(f.contrasena), .Contrasena, t)
+                    }
+                    if g.acceso == .Agente { poraui.description(mut v, "agente", "Usa las claves que ya tiene cargadas tu agente SSH.", t) }
+                }
+                if cliente.servidores.usa_contrasena(g) {
+                    campo(mut v, "secreta", "Contraseña", if editando { "Sin cambios" } else { "" }, cliente.servidores.puntos(f.contrasena), .Contrasena, t)
+                    poraui.description(mut v, "kwallet", "Se guarda en KWallet, nunca en texto plano.", t)
+                }
+                campo(mut v, "nombre", "Nombre en la lista", if g.equipo.is_empty() { "Mi servidor" } else { g.equipo.clone() }, g.nombre, .Nombre, t)
+            }
+            if !f.error.is_empty() { poraui.alert(mut v, "error", t, poraui.Alert { title: f.error.clone(), color: .Danger }, .None) }
+            v.row("botones", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if editando {
+                    if f.borrando { poraui.button(mut v, "borrar2", "Sí, quitar de la lista", t, poraui.Button { variant: .Danger }, .Borrar) }
+                    else { poraui.button(mut v, "borrar", "Quitar servidor", t, poraui.Button { variant: .DangerSoft }, .PedirBorrar) }
+                }
+                v.spacer("hueco", .Fill, .Hug)
+                poraui.button(mut v, "cancelar", "Cancelar", t, poraui.Button { variant: .Tertiary }, .CerrarForma)
+                poraui.button(mut v, "guardar", if s.guardando { "Esperando a KWallet…" } else { "Guardar y conectar" }, t, poraui.Button { disabled: s.guardando }, .Guardar)
+            }
+        }
+    }
+}
+
+priv fn desconocido(s: cliente.Modelo, h: cliente.servidores.Huella, equipo: str, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    v.col("huella", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
+        poraui.card(mut v, "tarjeta", t, poraui.Card { width: .Fixed(480.0), padding: 22.0, gap: 14.0 }) { mut v =>
+            poraui.heading(mut v, "titulo", "Es la primera vez que te conectas a $equipo", t, .H6)
+            poraui.description(mut v, "texto", "Compara la huella con la que te dio quien administra el servidor. Si no coincide, no sigas.", t)
+            for linea in h.resumen.lines() { v.text(linea, linea, v.style(letra(t.foreground, t.font_xs, ui.FACE_MONO))) }
+            poraui.description(mut v, "donde", "Al confiar se guarda en ~/.ssh/known_hosts.", t)
+            v.row("botones", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                poraui.button(mut v, "no", "Cancelar", t, poraui.Button { variant: .Tertiary }, .NoConfiar)
+                poraui.button(mut v, "si", "Confiar y conectar", t, poraui.Button {}, .Confiar)
+            }
+        }
+    }
+}
+
+/// Lista de servidores. Ocupa el panel derecho mientras no hay conexión.
+priv fn sin_servidor(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
+    let visto = visto(s)
+    let t = s.tema
+    v.col("sin", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)) }) }) { mut v =>
+        if s.servidores.is_empty() {
+            v.col("vacio", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
+                poraui.empty_state(mut v, "estado", t, poraui.EmptyState { title: "Agrega tu primer servidor", description: "Aquí verás sus archivos, junto a los de tu equipo.", icon: .Some(.Server) }) { mut v =>
+                    poraui.button(mut v, "nuevo", "Nuevo servidor", t, poraui.Button { icon: .Some(.Plus) }, .Nuevo)
+                }
+            }
+            return
+        }
+        v.row("titulo", ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.text_box("texto", "Servidores", .Fill, .Hug, v.style(letra(t.foreground, t.font_md, ui.FACE_SEMIBOLD)))
+            poraui.button(mut v, "nuevo", "Nuevo servidor", t, poraui.Button { size: .Sm, icon: .Some(.Plus) }, .Nuevo)
+        }
+        poraui.separator(mut v, "linea", .Horizontal, t)
+        v.scroll("lista", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            for i in 0..s.servidores.len() {
+                let g = s.servidores[i]
+                v.row(g.id, ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets { right: 8.0 }, style: v.style(ui.Style { radius: 10.0, hover_bg: .Some(poraui.ink(t.fill)) }) }) { mut v =>
+                    v.row("abrir", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        poraui.pora_icon(mut v, "icono", .Server, 22.0, t.accent, "", 1.75)
+                        v.col("textos", ui.Box { gap: 2.0 }) { mut v =>
+                            una_linea(mut v, "nombre", g.nombre, ancho_panel(mut v) - 130.0, letra(t.foreground, t.font_sm, ui.FACE_SEMIBOLD))
+                            una_linea(mut v, "quien", if g.usuario.is_empty() { g.equipo.clone() } else { "${g.usuario}@${g.equipo}" }, ancho_panel(mut v) - 130.0, letra(t.muted, 13.0, ui.FACE_REGULAR))
+                        }
+                    }
+                    v.on_click(.Conectar { indice: i })
+                    v.describe(0, "Conectar con ${g.nombre}")
+                    mando(mut v, visto, "editar", "Editar ${g.nombre}", .Pencil, true, false, t, .Editar { indice: i })
+                }
+            }
+        }
+    }
+}
+
+priv fn barra_avance(mut v: ui.View<cliente.Msg>, clave: str, x: cliente.transferencias.Tarea, ancho: f32, t: poraui.theme.Theme) {
+    let parte = x.parte() ?? 0.0
+    v.row(clave, ui.Box { w: .Fixed(ancho), gap: 8.0, align: .Center }) { mut v =>
+        let via = ui.Style { bg: .Some(poraui.ink(t.surface_tertiary)), radius: 3.0, clip_children: true }
+        let largo = ancho - 50.0
+        v.row("via", ui.Box { w: .Fixed(largo), h: .Fixed(6.0), style: v.style(via) }) { mut v =>
+            v.rect("hecho", ui.Box { w: .Fixed(largo * parte / 100.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(poraui.ink(t.accent)), radius: 3.0 }) })
+        }
+        v.text_box("cifra", if x.total > 0 { "${parte.to_u64()} %" } else { "…" }, .Fixed(42.0), .Hug, v.style(letra(t.muted, 13.0, ui.FACE_REGULAR)))
+    }
+}
+
+priv fn icono(mut v: ui.View<cliente.Msg>, visto: ui.Id, clave: str, texto: str, cual: poraui.theme.IconName, t: poraui.theme.Theme, move msg: cliente.Msg) {
+    mando(mut v, visto, clave, texto, cual, true, false, t, move msg)
+}
+
+priv fn detalle(x: cliente.transferencias.Tarea) -> str {
+    match x.estado {
+        .Espera => "En espera"
+        .Activa => if x.velocidad > 0 { "${cliente.panel.tamano(x.velocidad)}/s" } else { "Preparando" }
+        .Lista => if x.total > 0 { "Lista, ${cliente.panel.tamano(x.total)}" } else { "Lista" }
+        .Cancelada => "Cancelada"
+        .Fallo => x.error.clone()
+    }
+}
+
+priv fn cola(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let ancho = v.width() - 36.0
+    let fondo = ui.Style { bg: .Some(poraui.ink(t.surface)), clip_children: true }
+    v.col("cola", ui.Box { h: .Fixed(alto_cola(s.tareas.len())), pad: ui.Insets.xy(18.0, 4.0), style: v.style(fondo) }) { mut v =>
+        v.row("titulo", ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center }) { mut v =>
+            v.text("texto", "Transferencias", v.style(letra(t.foreground, t.font_sm, ui.FACE_SEMIBOLD)))
+            v.text("resumen", cliente.transferencias.resumen(s.tareas), v.style(letra(t.muted, 13.0, ui.FACE_REGULAR)))
+            v.spacer("hueco", .Fill, .Hug)
+            let hay = false
+            for x in s.tareas { if x.estado == .Lista || x.estado == .Cancelada { hay = true } }
+            if hay { poraui.button(mut v, "limpiar", "Quitar terminadas", t, poraui.Button { variant: .Ghost, size: .Sm }, .Limpiar) }
+        }
+        v.scroll("lista", ui.Box { h: .Fill }) { mut v =>
+            // Lo que necesita atención va primero.
+            for vuelta in 0..4u64 {
+                for x in s.tareas {
+                    let orden: u64 = match x.estado { .Fallo => 0, .Activa => 1, .Espera => 2, _ => 3 }
+                    if orden == vuelta { tarea(mut v, visto(s), x, ancho, t) }
+                }
+            }
+        }
+    }
+}
+
+priv fn tarea(mut v: ui.View<cliente.Msg>, visto: ui.Id, x: cliente.transferencias.Tarea, ancho: f32, t: poraui.theme.Theme) {
+    let mal = x.estado == .Fallo
+    let tinta = if mal { t.soft_foreground(.Danger) } else { t.muted }
+    v.row("t${x.id}", ui.Box { h: .Fixed(40.0), gap: 10.0, align: .Center }) { mut v =>
+        poraui.pora_icon(mut v, "icono", if mal { .CircleX } else if x.estado == .Lista { .CircleCheck } else if x.sube { .Upload } else { .Download }, 18.0, tinta, "", 1.75)
+        let parte = ancho * 0.3
+        let resto = ancho * 0.7 - (if x.estado == .Activa { 440.0 } else { 160.0 })
+        v.row("nombre", ui.Box { w: .Fixed(parte) }) { mut v => una_linea(mut v, "texto", x.nombre_destino, parte, letra(t.foreground, t.font_sm, ui.FACE_REGULAR)) }
+        una_linea(mut v, "detalle", detalle(x), resto, letra(tinta, 13.0, ui.FACE_REGULAR))
+        if x.estado == .Activa { barra_avance(mut v, "avance", x, 300.0, t) }
+        if mal || x.estado == .Cancelada { icono(mut v, visto, "otra", "Reintentar", .RotateCw, t, .Reintentar { id: x.id }) }
+        if x.terminada() { icono(mut v, visto, "quitar", "Quitar de la lista", .X, t, .QuitarTarea { id: x.id }) } else { icono(mut v, visto, "cancelar", "Cancelar esta transferencia", .X, t, .CancelarTarea { id: x.id }) }
+    }
+}
+
+priv fn frase(mut v: ui.View<cliente.Msg>, texto: str, color: poraui.core.RgbaColor, menos: f32, t: poraui.theme.Theme) {
+    una_linea(mut v, "frase", texto, v.width() - 40.0 - menos, letra(color, t.font_sm, ui.FACE_REGULAR))
+}
+
+priv fn boton(mut v: ui.View<cliente.Msg>, clave: str, texto: str, variante: poraui.core.Variant, t: poraui.theme.Theme, move msg: cliente.Msg) {
+    poraui.button(mut v, clave, texto, t, poraui.Button { variant: variante }, move msg)
+}
+
+priv fn cuantos(n: u64) -> str { if n == 1 { "1 elemento" } else { "$n elementos" } }
+
+priv fn verbo(s: cliente.Modelo, lado: cliente.Lado) -> str {
+    let ruta = if lado == .Local { s.remoto.ruta.clone() } else { s.local.ruta.clone() }
+    "${if lado == .Local { "Subir" } else { "Bajar" }} a ${recorte_simple(cliente.nombre_corto(ruta))}"
+}
+
+priv fn recorte_simple(x: str) -> str {
+    if x.len() <= 24 { return x.clone() }
+    let fin: u64 = 22
+    while !x.is_char_boundary(fin) { fin -= 1 }
+    "${x[0..fin]}…"
+}
+
+/// Pide un nombre dentro de la barra.
+priv fn pedir_texto(mut v: ui.View<cliente.Msg>, s: cliente.Modelo, titulo: str, aceptar: str, t: poraui.theme.Theme) {
+    v.text("titulo", titulo, v.style(letra(t.foreground, t.font_sm, ui.FACE_SEMIBOLD)))
+    escribible(mut v, "nombre", if s.modo is .Ruta { .. } { "/var/www" } else { "Nombre" }, s.texto, t, poraui.Input { width: .Fixed(280.0), secondary: true, invalid: !s.pega.is_empty() }) { move texto => .Nombrar { texto: move texto } }
+    v.key(.Enter, ui.Mods {}, .Confirmar)
+    frase(mut v, s.pega, t.soft_foreground(.Danger), 660.0, t)
+    boton(mut v, "no", "Cancelar", .Tertiary, t, .Dejar)
+    boton(mut v, "si", aceptar, .Primary, t, .Confirmar)
+}
+
+/// La barra muestra una sola cosa a la vez: lo que se puede hacer ahora o la pregunta pendiente.
+priv fn barra(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    if !s.trabajo.is_empty() && !(s.modo is .Salida) {
+        frase(mut v, s.trabajo, t.muted, 0.0, t)
+        return
+    }
+    match s.modo {
+        .Carpeta { lado } => pedir_texto(mut v, s, "Nueva carpeta en ${recorte_simple(cliente.nombre_corto(s.panel(lado).ruta))}", "Crear", t)
+        .Ruta { lado } => pedir_texto(mut v, s, if lado == .Local { "Ir a, en este equipo" } else { "Ir a, en el servidor" }, "Ir", t)
+        .Nombre { .. } => pedir_texto(mut v, s, "Nuevo nombre", "Renombrar", t)
+        .Borrado { lado } => {
+            let p = s.panel(lado)
+            let que = if p.elegidos.len() == 1 { p.elegidos[0].clone() } else { cuantos(p.elegidos.len()) }
+            if lado == .Local { frase(mut v, "¿Mover a la papelera? $que", t.foreground, 260.0, t) } else { frase(mut v, "¿Borrar del servidor? No se puede deshacer. $que", t.foreground, 260.0, t) }
+            boton(mut v, "no", "Cancelar", .Tertiary, t, .Dejar)
+            boton(mut v, "si", if lado == .Local { "Mover a la papelera" } else { "Borrar" }, .Danger, t, .Confirmar)
+        }
+        .Conflicto => {
+            let lista = ""
+            if s.envio is .Some(e) { for x in e.choques { lista.push(if lista.is_empty() { x.clone() } else { ", $x" }) } }
+            frase(mut v, "Ya existe en el destino: $lista", t.foreground, 540.0, t)
+            boton(mut v, "no", "Cancelar", .Tertiary, t, .Dejar)
+            boton(mut v, "omitir", "Omitir", .Outline, t, .Decidir { como: .Omitir })
+            boton(mut v, "ambos", "Conservar ambos", .Outline, t, .Decidir { como: .Ambos })
+            boton(mut v, "si", "Reemplazar", .Primary, t, .Decidir { como: .Reemplazar })
+        }
+        .Salida => {
+            frase(mut v, if s.ediciones.is_empty() { "Hay transferencias u operaciones en curso. Si cierras, se cortan." } else { "Tienes archivos del servidor abiertos. Si cierras, lo que guardes después ya no se subirá." }, t.foreground, 260.0, t)
+            boton(mut v, "no", "Seguir aquí", .Tertiary, t, .Dejar)
+            boton(mut v, "si", "Cerrar", .Danger, t, .CerrarYa)
+        }
+        .Normal => {
+            for x in s.ediciones {
+                if x.fase != .Parado { continue }
+                frase(mut v, x.duda, t.foreground, 430.0, t)
+                boton(mut v, "dejar", "No subir", .Tertiary, t, .ResolverEdicion { id: x.id, sube: false })
+                boton(mut v, "subir", "Subir mi versión", .Primary, t, .ResolverEdicion { id: x.id, sube: true })
+                return
+            }
+            let lado: cliente.Lado = if s.remoto.elegidos.is_empty() { .Local } else { .Remoto }
+            let p = if lado == .Local { s.local } else { s.remoto }
+            if p.elegidos.is_empty() && !s.ediciones.is_empty() {
+                let nombres = ""
+                for x in s.ediciones { nombres.push(if nombres.is_empty() { x.nombre.clone() } else { ", ${x.nombre}" }) }
+                frase(mut v, "Editando $nombres. Al guardar se sube solo al servidor.", t.foreground, 220.0, t)
+                boton(mut v, "terminar", "Terminar edición", .Tertiary, t, .TerminarEdicion)
+                return
+            }
+            if p.elegidos.is_empty() {
+                let ayuda = if s.conexion.is_some() { "Arrastra archivos al otro panel para copiarlos. Doble clic en una carpeta para entrar." } else { "Elige un servidor a la derecha para conectar." }
+                frase(mut v, if s.conexion.is_some() { "Este equipo: ${s.local.resumen()}   ·   Servidor: ${s.remoto.resumen()}   ·   $ayuda" } else { ayuda }, t.muted, 0.0, t)
+                return
+            }
+            let listo = s.conexion.is_some() && s.remoto.error.is_empty() && s.huella.is_none()
+            frase(mut v, p.resumen(), t.foreground, 500.0, t)
+            if p.elegidos.len() == 1 { boton(mut v, "nombre", "Renombrar", .Tertiary, t, .Renombrar { lado }) }
+            boton(mut v, "borrar", "Borrar", .DangerSoft, t, .PedirBorrado { lado })
+            if listo { poraui.button(mut v, "copiar", verbo(s, lado), t, poraui.Button { icon: .Some(if lado == .Local { .Upload } else { .Download }) }, .Transferir { lado }) }
+        }
+    }
+}
+
+priv fn menu(s: cliente.Modelo, m: cliente.Menu, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let p = s.panel(m.lado)
+    let n = p.elegidos.len()
+    let carpeta = false
+    for e in p.entradas { if n == 1 && e.nombre == p.elegidos[0] { carpeta = e.carpeta } }
+    let listo = n > 0 && s.conexion.is_some() && s.remoto.error.is_empty() && s.huella.is_none()
+    let archivo: Option<str> = if m.lado == .Local || s.conexion.is_some() { s.archivo_elegido(m.lado) } else { .None }
+    let filas: u64 = 2 + (if carpeta || archivo.is_some() { 1u64 } else { 0u64 }) + (if listo { 1u64 } else { 0u64 }) + (if n == 1 { 1u64 } else { 0u64 }) + (if n > 0 { 1u64 } else { 0u64 })
+    let sitio = poraui.Popover { anchor: ui.Rect.new(m.x, m.y, 1.0, 1.0), width: 230.0, height: filas.to_f32() * 40.0 + 20.0, offset: 2.0, padding: 6.0 }
+    let lado = m.lado
+    poraui.popover(mut v, "menu", t, sitio, .CerrarMenu) { mut v =>
+        v.col("opciones", ui.Box { gap: 2.0 }) { mut v =>
+            if carpeta { entrada_lateral(mut v, "abrir", "Abrir", .FolderOpen, false, t, accion(lado, .Abrir { nombre: p.elegidos[0].clone() })) }
+            if archivo is .Some(x) { entrada_lateral(mut v, "con", "Abrir con…", .AppWindow, false, t, .AbrirCon { lado, nombre: x.clone() }) }
+            if listo { entrada_lateral(mut v, "copiar", verbo(s, lado), if lado == .Local { .Upload } else { .Download }, false, t, .Transferir { lado }) }
+            if n == 1 { entrada_lateral(mut v, "nombre", "Renombrar", .Pencil, false, t, .Renombrar { lado }) }
+            if n > 0 { entrada_lateral(mut v, "borrar", if lado == .Local { "Mover a la papelera" } else { "Borrar" }, .Trash2, false, t, .PedirBorrado { lado }) }
+            entrada_lateral(mut v, "nueva", "Nueva carpeta", .FolderPlus, false, t, .NuevaCarpeta { lado })
+            entrada_lateral(mut v, "recargar", "Recargar", .RotateCw, false, t, accion(lado, .Recargar))
+        }
+    }
+}
+
+/// Una orden del menú de texto. Apagada si no hay sobre qué hacerla.
+priv fn orden(mut v: ui.View<cliente.Msg>, clave: str, texto: str, icono: poraui.theme.IconName, puede: bool, t: poraui.theme.Theme, m: cliente.MenuTexto, que: cliente.seleccion.Que) {
+    if puede {
+        let o = cliente.seleccion.Orden { que, campo: m.campo, valor: m.valor.clone(), desde: m.desde, hasta: m.hasta }
+        entrada_lateral(mut v, clave, texto, icono, false, t, .HacerTexto { orden: move o })
+        return
+    }
+    v.row(clave, ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { opacity: 0.45 }) }) { mut v =>
+        poraui.pora_icon(mut v, "icono", icono, 18.0, t.muted, "", 1.75)
+        una_linea(mut v, "texto", texto, 170.0, letra(t.muted, t.font_sm, ui.FACE_REGULAR))
+    }
+}
+
+priv fn menu_texto(s: cliente.Modelo, m: cliente.MenuTexto, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let marcado = m.desde != m.hasta && !m.secreto
+    let sitio = poraui.Popover { anchor: ui.Rect.new(m.x, m.y, 1.0, 1.0), width: 230.0, height: 180.0, offset: 2.0, padding: 6.0 }
+    poraui.popover(mut v, "menu-texto", t, sitio, .CerrarMenu) { mut v =>
+        v.col("opciones", ui.Box { gap: 2.0 }) { mut v =>
+            orden(mut v, "cortar", "Cortar", .Scissors, marcado, t, m, .Cortar)
+            orden(mut v, "copiar", "Copiar", .Copy, marcado, t, m, .Copiar)
+            orden(mut v, "pegar", "Pegar", .ClipboardPaste, true, t, m, .Pegar)
+            orden(mut v, "todo", "Seleccionar todo", .TextSelect, !m.valor.is_empty(), t, m, .Todo)
+        }
+    }
+}
+
+/// Copias que están llegando a la carpeta que muestra un panel.
+priv fn que_llegan(s: cliente.Modelo, lado: cliente.Lado) -> Vec<cliente.transferencias.Tarea> {
+    let v: Vec<cliente.transferencias.Tarea> = []
+    let p = if lado == .Local { s.local } else { s.remoto }
+    for x in s.tareas {
+        if x.estado != .Activa || x.sube == (lado == .Local) || x.carpeta_destino != p.ruta { continue }
+        if lado == .Remoto { if s.conexion is .Some(c) { if c != x.destino { continue } } }
+        let ya = false
+        for e in p.entradas { if e.nombre == x.nombre_destino { ya = true } }
+        if !ya { v.push(x.clone()) }
+    }
+    v
+}
+
+/// Lista de programas para abrir un archivo.
+priv fn eleccion(s: cliente.Modelo, x: cliente.Eleccion, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let alto = std.f32.min(540.0, v.height() - 80.0)
+    let sitio = poraui.Popover { anchor: ui.Rect.new(v.width() / 2.0, 36.0, 1.0, 1.0), placement: .Bottom, width: 420.0, height: alto, padding: 14.0 }
+    let q = std.text.ascii_lower_str(x.consulta.trim())
+    let ultimo = s.preferido(x.nombre)
+    poraui.popover(mut v, "eleccion", t, sitio, .CerrarEleccion) { mut v =>
+        v.col("dentro", ui.Box { h: .Fixed(alto - 28.0), gap: 8.0 }) { mut v =>
+            una_linea(mut v, "titulo", "¿Con qué programa abres ${x.nombre}?", 380.0, letra(t.foreground, t.font_sm, ui.FACE_SEMIBOLD))
+            if x.lado == .Remoto { v.text("nota", "Cada vez que guardes, se subirá solo al servidor.", v.style(letra(t.muted, 13.0, ui.FACE_REGULAR))) }
+            busqueda(mut v, "buscar", "Buscar programa", x.consulta, t, poraui.Input { size: .Sm }) { move texto => .BuscarPrograma { texto: move texto } }
+            v.scroll("lista", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                let alguno = false
+                for i in 0..x.programas.len() {
+                    let p = x.programas[i]
+                    if !q.is_empty() && !std.text.ascii_lower_str(p.nombre).contains(q) { continue }
+                    alguno = true
+                    if q.is_empty() && i == 0 && x.buenos > 0 { v.text("buenos", "Recomendados", v.style(letra(t.muted, 13.0, ui.FACE_MEDIUM))) }
+                    if q.is_empty() && i == x.buenos { v.text("resto", "Otros programas", v.style(letra(t.muted, 13.0, ui.FACE_MEDIUM))) }
+                    entrada_lateral(mut v, p.id, if p.id == ultimo { "${p.nombre} (el último que usaste)" } else { p.nombre.clone() }, .AppWindow, p.id == ultimo, t, .UsarPrograma { id: p.id.clone() })
+                }
+                if !alguno { v.text("nada", "Ningún programa coincide.", v.style(letra(t.muted, 13.0, ui.FACE_REGULAR))) }
+            }
+        }
+    }
+}
+
+priv fn atajos(s: cliente.Modelo, mut v: ui.View<cliente.Msg>, caben: u64) {
+    let ctrl = ui.Mods { ctrl: true }
+    let lado = s.foco
+    v.key(.Up, ui.Mods {}, .Mover { filas: -1i64, caben })
+    v.key(.Down, ui.Mods {}, .Mover { filas: 1i64, caben })
+    v.key(.PageUp, ui.Mods {}, .Mover { filas: -(caben.to_i64()), caben })
+    v.key(.PageDown, ui.Mods {}, .Mover { filas: caben.to_i64(), caben })
+    v.key(.Left, ui.Mods {}, .Foco { lado: .Local })
+    v.key(.Right, ui.Mods {}, .Foco { lado: .Remoto })
+    v.key(.Enter, ui.Mods {}, .AbrirElegido)
+    v.key(.Enter, ctrl, .Transferir { lado })
+    v.key(.Backspace, ui.Mods {}, .Superior)
+    v.key(.Up, ui.Mods { opt: true }, .Superior)
+    v.key(.Left, ui.Mods { opt: true }, accion(lado, .Atras))
+    v.key(.Right, ui.Mods { opt: true }, accion(lado, .Adelante))
+    v.key(.Char { ch: 108 }, ctrl, .PedirRuta { lado })
+    v.key(.Delete, ui.Mods {}, .PedirBorrado { lado })
+    v.key(.F { n: 2 }, ui.Mods {}, .Renombrar { lado })
+    v.key(.F { n: 5 }, ui.Mods {}, accion(lado, .Recargar))
+    v.key(.Char { ch: 97 }, ctrl, .Todo)
+    v.key(.Char { ch: 110 }, ctrl, .NuevaCarpeta { lado })
+}
+
+/// Una pregunta con sus respuestas a la derecha.
+priv fn renglon(mut v: ui.View<cliente.Msg>, clave: str, titulo: str, nota: str, t: poraui.theme.Theme, body: (mut ui.View<cliente.Msg>) -> ()) {
+    v.row(clave, ui.Box { min_h: 44.0, gap: 16.0, align: .Center }) { mut v =>
+        v.col("texto", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("titulo", titulo, v.style(letra(t.foreground, t.font_sm, ui.FACE_REGULAR)))
+            if !nota.is_empty() { v.text("nota", nota, v.style(letra(t.muted, 13.0, ui.FACE_REGULAR))) }
+        }
+        v.row("control", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v => body(mut v) }
+    }
+}
+
+priv fn ajuste(mut v: ui.View<cliente.Msg>, clave: str, texto: str, activa: bool, t: poraui.theme.Theme, move a: cliente.ajustes.Ajustes) {
+    poraui.button(mut v, clave, texto, t, poraui.Button { variant: if activa { .Primary } else { .Outline }, size: .Sm }, .Ajustar { ajustes: move a })
+}
+
+priv fn si_existe(mut v: ui.View<cliente.Msg>, a: cliente.ajustes.Ajustes, sube: bool, t: poraui.theme.Theme) {
+    let actual = if sube { a.al_subir } else { a.al_bajar }
+    let valores = [cliente.ajustes.SiExiste.Preguntar, .Reemplazar, .Omitir, .Ambos]
+    let textos = ["Preguntar", "Reemplazar", "Omitir", "Conservar ambos"]
+    for i in 0..4u64 {
+        let b = a.clone()
+        if sube { b.al_subir = valores[i] } else { b.al_bajar = valores[i] }
+        ajuste(mut v, textos[i], textos[i], actual == valores[i], t, move b)
+    }
+}
+
+priv fn limite(mut v: ui.View<cliente.Msg>, a: cliente.ajustes.Ajustes, sube: bool, t: poraui.theme.Theme) {
+    let valor = if sube { a.limite_subida.clone() } else { a.limite_bajada.clone() }
+    let mal = cliente.ajustes.limite(valor).is_none()
+    if mal { v.text("mal", "Solo números. Ahora no hay límite.", v.style(letra(t.soft_foreground(.Danger), 13.0, ui.FACE_REGULAR))) }
+    escribible(mut v, "campo", "Sin límite", valor, t, poraui.Input { width: .Fixed(130.0), size: .Sm, secondary: true, invalid: mal }) { move texto =>
+        let b = a.clone()
+        if sube { b.limite_subida = texto.clone() } else { b.limite_bajada = texto.clone() }
+        .Ajustar { ajustes: b }
+    }
+    v.text("unidad", "MB/s", v.style(letra(t.muted, 13.0, ui.FACE_REGULAR)))
+}
+
+priv fn interruptor(mut v: ui.View<cliente.Msg>, clave: str, titulo: str, activo: bool, t: poraui.theme.Theme, move a: cliente.ajustes.Ajustes) {
+    v.row(clave, ui.Box { h: .Fixed(44.0), align: .Center }) { mut v => poraui.switch(mut v, "boton", titulo, activo, t, poraui.Choice {}, .Ajustar { ajustes: move a }) }
+}
+
+/// Pantalla de ajustes. Cada cambio se aplica y se guarda al momento.
+priv fn ajustes(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let a = s.ajustes
+    v.scroll("ajustes", ui.Box { h: .Fill, pad: ui.Insets.all(28.0) }) { mut v =>
+        v.col("centro", ui.Box { w: .Fixed(760.0), gap: 16.0 }) { mut v =>
+            v.row("arriba", ui.Box { align: .Center }) { mut v =>
+                v.col("titulos", ui.Box { gap: 4.0 }) { mut v =>
+                    poraui.heading(mut v, "titulo", "Ajustes", t, .H4)
+                    poraui.description(mut v, "nota", "Los cambios se guardan solos.", t)
+                }
+                poraui.button(mut v, "listo", "Listo", t, poraui.Button {}, .CerrarAjustes)
+            }
+            if !s.aviso.is_empty() { poraui.alert(mut v, "aviso", t, poraui.Alert { title: "Revisa esto", description: s.aviso.clone(), color: .Danger }, .Some(.CerrarAviso)) }
+            poraui.card(mut v, "existe", t, poraui.Card { padding: 20.0, gap: 8.0, bordered: false }) { mut v =>
+                poraui.heading(mut v, "titulo", "Si el archivo ya existe", t, .H6)
+                renglon(mut v, "subir", "Al subir", "", t) { mut v => si_existe(mut v, a, true, t) }
+                renglon(mut v, "bajar", "Al bajar", "", t) { mut v => si_existe(mut v, a, false, t) }
+                if a.al_subir == .Reemplazar || a.al_bajar == .Reemplazar { poraui.description(mut v, "ojo", "Reemplazar sobrescribe sin preguntar y no se puede deshacer.", t) }
+            }
+            poraui.card(mut v, "copias", t, poraui.Card { padding: 20.0, gap: 8.0, bordered: false }) { mut v =>
+                poraui.heading(mut v, "titulo", "Transferencias", t, .H6)
+                renglon(mut v, "vez", "Copias a la vez", "Si el servidor corta conexiones, baja este número.", t) { mut v =>
+                    for n in [1u64, 2, 3, 5, 10] {
+                        let b = a.clone()
+                        b.a_la_vez = n
+                        ajuste(mut v, "$n", "$n", a.a_la_vez == n, t, move b)
+                    }
+                }
+                renglon(mut v, "reintentos", "Reintentar si falla", "", t) { mut v =>
+                    for n in [0u64, 1, 3, 5] {
+                        let b = a.clone()
+                        b.reintentos = n
+                        ajuste(mut v, "$n", if n == 0 { "No" } else if n == 1 { "1 vez" } else { "$n veces" }, a.reintentos == n, t, move b)
+                    }
+                }
+                renglon(mut v, "lsubida", "Velocidad máxima de subida", "", t) { mut v => limite(mut v, a, true, t) }
+                renglon(mut v, "lbajada", "Velocidad máxima de bajada", "", t) { mut v => limite(mut v, a, false, t) }
+                interruptor(mut v, "limpiar", "Quitar de la lista las que terminan bien", a.limpiar, t, cliente.ajustes.Ajustes { limpiar: !a.limpiar, ..a.clone() })
+                interruptor(mut v, "avisar", "Avisar en el escritorio cuando terminen todas", a.avisar, t, cliente.ajustes.Ajustes { avisar: !a.avisar, ..a.clone() })
+            }
+            poraui.card(mut v, "general", t, poraui.Card { padding: 20.0, gap: 8.0, bordered: false }) { mut v =>
+                poraui.heading(mut v, "titulo", "General", t, .H6)
+                renglon(mut v, "carpeta", "Carpeta de este equipo al abrir", "", t) { mut v =>
+                    escribible(mut v, "campo", "Carpeta personal", a.carpeta, t, poraui.Input { width: .Fixed(260.0), size: .Sm, secondary: true }) { move texto =>
+                        .Ajustar { ajustes: cliente.ajustes.Ajustes { carpeta: move texto, ..a.clone() } }
+                    }
+                    poraui.button(mut v, "actual", "Usar la actual", t, poraui.Button { variant: .Outline, size: .Sm }, .UsarCarpeta)
+                }
+                interruptor(mut v, "ocultos", "Mostrar archivos ocultos", a.ocultos, t, cliente.ajustes.Ajustes { ocultos: !a.ocultos, ..a.clone() })
+                interruptor(mut v, "oscuro", "Modo oscuro", a.oscuro, t, cliente.ajustes.Ajustes { oscuro: !a.oscuro, ..a.clone() })
+            }
+        }
+    }
+}
+
+/// Campo de nombre de la barra, para darle el foco.
+pub fn id_nombre() -> ui.Id {
+    let id = ui.Id.root()
+    for paso in ["todo", "raiz", "barra", "nombre", "edit"] { id = id.child(paso) }
+    id
+}
+
+pub fn dibujar(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
+    let t = s.tema
+    let caben = filas_visibles(s, v.height())
+    v.stack("todo", ui.Box { h: .Fill }) { mut v =>
+        v.col("raiz", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(poraui.ink(t.background)) }) }) { mut v =>
+            superior(s, mut v)
+            if s.ajustando {
+                v.key(.Escape, ui.Mods {}, .CerrarAjustes)
+                ajustes(s, mut v)
+                return
+            }
+            if s.editando { v.key(.Escape, ui.Mods {}, .CerrarForma) }
+            else if s.eleccion.is_some() { }
+            else if s.modo is .Normal && s.menu.is_none() { atajos(s, mut v, caben) }
+            else { v.key(.Escape, ui.Mods {}, if s.menu.is_some() { .CerrarMenu } else { .Dejar }) }
+            if !s.aviso.is_empty() {
+                v.col("avisos", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => poraui.alert(mut v, "aviso", t, poraui.Alert { title: "Revisa esto", description: s.aviso.replace("\n", " "), color: .Danger }, .Some(.CerrarAviso)) }
+            }
+            v.row("paneles", ui.Box { h: .Fill }) { mut v =>
+                panel(mut v, "local", s, .Local, s.local, caben, t)
+                poraui.separator(mut v, "medio", .Vertical, t)
+                v.col("derecha", ui.Box { h: .Fill }) { mut v =>
+                    if s.editando { formulario(s, s.forma, mut v) }
+                    else if s.abierto() is .Some(g) {
+                        if s.huella is .Some(h) { desconocido(s, h, g.equipo, mut v) } else { panel(mut v, "remoto", s, .Remoto, s.remoto, caben, t) }
+                    } else { sin_servidor(s, mut v) }
+                }
+            }
+            poraui.separator(mut v, "sobre-barra", .Horizontal, t)
+            v.row("barra", ui.Box { h: .Fixed(50.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(poraui.ink(t.surface)) }) }) { mut v => barra(s, mut v) }
+            if !s.tareas.is_empty() {
+                poraui.separator(mut v, "sobre-cola", .Horizontal, t)
+                cola(s, mut v)
+            }
+        }
+        if s.eleccion is .Some(x) { eleccion(s, x, mut v) }
+        else if s.menu is .Some(m) { menu(s, m, mut v) }
+        else if s.pista is .Some(p) { poraui.tooltip(mut v, "pista", p.texto, t, poraui.Popover { anchor: p.sitio, placement: .Bottom }, .SinPista { de: p.de }) }
+        if s.menu_texto is .Some(m) { if m.listo { menu_texto(s, m, mut v) } }
+    }
+}

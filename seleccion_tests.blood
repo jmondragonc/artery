@@ -1,0 +1,19 @@
+namespace cliente.seleccion
+
+test "doble clic: mismo campo, mismo sitio y seguido" {
+    let a = Clic { campo: 7, x: 100.0, y: 20.0, cuando: 1_000_000_000 }
+    assert doble(a, Clic { cuando: 1_200_000_000, ..a })
+    assert doble(a, Clic { cuando: 1_200_000_000, x: 103.0, ..a })
+    assert !doble(a, Clic { cuando: 1_600_000_000, ..a })
+    assert !doble(a, Clic { cuando: 1_200_000_000, x: 120.0, ..a })
+    assert !doble(a, Clic { cuando: 1_200_000_000, campo: 8, ..a })
+    assert !doble(Clic {}, Clic { cuando: 1 })
+}
+
+test "trozo marcado, en cualquier orden y sin partir letras" {
+    assert trozo("web uno", 0, 3) == "web"
+    assert trozo("web uno", 7, 4) == "uno"
+    assert trozo("año", 0, 2) == "a"
+    assert trozo("año", 0, 99) == "año"
+    assert trozo("año", 1, 1) == ""
+}

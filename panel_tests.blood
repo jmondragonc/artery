@@ -1,0 +1,128 @@
+namespace cliente.panel
+
+priv fn e(nombre: str, bytes: i64, carpeta: bool) -> cliente.motor.Entrada {
+    cliente.motor.Entrada { nombre: nombre.clone(), bytes, fecha: "2026-12-30T10:00:00Z", carpeta }
+}
+
+priv fn nombres(p: Panel) -> Vec<str> {
+    let v: Vec<str> = []
+    for i in p.visibles { v.push(p.entradas[i].nombre.clone()) }
+    v
+}
+
+test "rutas absolutas y relativas" {
+    assert unir("", "a") == "a"
+    assert unir("/", "a") == "/a"
+    assert unir("/a", "b") == "/a/b"
+    assert limpiar(" //var///www/ ") == "/var/www"
+    assert limpiar("") == ""
+    let m = migas("/var/www")
+    assert m.len() == 3
+    assert m[0] == Miga { texto: "/", ruta: "/" }
+    assert m[2] == Miga { texto: "www", ruta: "/var/www" }
+    assert migas("")[0].ruta == "/"
+    assert migas("")[1].texto == "Inicio"
+}
+
+test "carpetas primero en cualquier orden, ocultos fuera" {
+    let p = Panel {}
+    p.recibir([e("b.txt", 5, false), e(".env", 1, false), e("a.txt", 9, false), e("Zeta", -1, true)])
+    assert nombres(p) == ["Zeta", "a.txt", "b.txt"]
+    p.ordenar(.Bytes)
+    assert nombres(p) == ["Zeta", "b.txt", "a.txt"]
+    p.ordenar(.Bytes)
+    assert nombres(p) == ["Zeta", "a.txt", "b.txt"]
+    p.ocultos = true
+    p.recalcular()
+    assert p.visibles.len() == 4
+    p.consulta = "TXT"
+    p.recalcular()
+    assert nombres(p) == ["a.txt", "b.txt"]
+}
+
+test "selección simple y múltiple" {
+    let p = Panel {}
+    p.recibir([e("a", 1500, false), e("b", 500, false)])
+    p.elegir("a", false)
+    assert p.resumen() == "a, 1,5 KB"
+    p.elegir("b", true)
+    assert p.resumen() == "2 elementos, 2,0 KB"
+    p.elegir("a", true)
+    assert p.elegidos == ["b"]
+}
+
+test "el desplazamiento no se sale de la lista" {
+    let p = Panel {}
+    let v: Vec<cliente.motor.Entrada> = []
+    for i in 0..30u64 { v.push(e("f$i", 1, false)) }
+    p.recibir(move v)
+    p.rodar(100, 10)
+    assert p.primera == 20
+    p.rodar(-500, 10)
+    assert p.primera == 0
+}
+
+test "lo que deja de verse deja de estar elegido" {
+    let p = Panel {}
+    p.recibir([e("a.txt", 1, false), e("b.txt", 1, false)])
+    p.elegir_todo()
+    p.consulta = "a"
+    p.recalcular()
+    assert p.elegidos == ["a.txt"]
+    p.recibir([e("b.txt", 1, false)])
+    assert p.elegidos.is_empty()
+}
+
+test "recargar conserva la selección que sigue existiendo" {
+    let p = Panel {}
+    p.recibir([e("a", 1, false), e("b", 1, false)])
+    p.elegir("b", false)
+    p.recibir([e("b", 1, false), e("c", 1, false)])
+    assert p.elegidos == ["b"]
+}
+
+test "las flechas mueven la selección y la dejan a la vista" {
+    let p = Panel {}
+    let v: Vec<cliente.motor.Entrada> = []
+    for i in 10..30u64 { v.push(e("f$i", 1, false)) }
+    p.recibir(move v)
+    p.avanzar(1, 5)
+    assert p.elegidos == ["f10"]
+    p.avanzar(7, 5)
+    assert p.elegidos == ["f17"]
+    assert p.primera == 3
+    p.avanzar(-100, 5)
+    assert p.elegidos == ["f10"]
+    assert p.primera == 0
+}
+
+test "carpeta superior" {
+    assert superior("/a/b") == "/a"
+    assert superior("/a") == "/"
+    assert superior("/") == "/"
+    assert superior("a") == ""
+    assert superior("") == "/"
+}
+
+test "atrás y adelante" {
+    let p = Panel {}
+    assert !p.retroceder()
+    p.ir("/")
+    p.ir("/var")
+    assert p.retroceder() && p.ruta == "/"
+    assert p.retroceder() && p.ruta == ""
+    assert p.rehacer() && p.ruta == "/"
+    p.ir("/etc")
+    assert !p.rehacer()
+    assert p.retroceder() && p.ruta == "/"
+}
+
+test "elegir un tramo" {
+    let p = Panel {}
+    p.recibir([cliente.motor.Entrada { nombre: "a", bytes: 1, fecha: "", carpeta: false }, cliente.motor.Entrada { nombre: "b", bytes: 1, fecha: "", carpeta: false }, cliente.motor.Entrada { nombre: "c", bytes: 1, fecha: "", carpeta: false }])
+    p.elegir("c", false)
+    p.extender("b")
+    assert p.elegidos == ["c", "b"]
+    p.extender("a")
+    assert p.elegidos.len() == 3
+}

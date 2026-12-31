@@ -1,0 +1,118 @@
+namespace cliente.servidores
+
+test "la dirección pegada rellena los campos" {
+    let g = leer_direccion("sftp://ana@tienda.example.com:2222/var/www/", Guardado {})
+    assert g.protocolo == .Sftp
+    assert g.usuario == "ana"
+    assert g.equipo == "tienda.example.com"
+    assert g.puerto == "2222"
+    assert g.carpeta == "/var/www"
+}
+
+test "sin protocolo ni usuario conserva lo que había" {
+    let g = leer_direccion("tienda.example.com", Guardado { usuario: "ana" })
+    assert g.usuario == "ana"
+    assert g.equipo == "tienda.example.com"
+    assert g.puerto == "22"
+    assert leer_direccion("ftps://x.example.com", Guardado {}).puerto == "21"
+}
+
+test "una contraseña en la dirección no se conserva" {
+    let g = leer_direccion("ftp://ana:secreta@x.example.com", Guardado {})
+    assert g.usuario == "ana"
+    assert g.equipo == "x.example.com"
+    assert !std.json.encode(g).contains("secreta")
+}
+
+test "revisar detecta lo que falta y nombres peligrosos" {
+    let g = Guardado { equipo: "x.example.com", usuario: "ana", acceso: .Agente }
+    assert revisar(g) == ""
+    g.puerto = "70000"
+    assert !revisar(g).is_empty()
+    g.puerto = "22"
+    g.equipo = "-oProxyCommand=x"
+    assert !revisar(g).is_empty()
+}
+
+test "la contraseña oculta admite escribir en cualquier sitio y borrar la vacía" {
+    assert escribir_oculta("", "ñ") == "ñ"
+    assert escribir_oculta("ñu", "••x") == "ñux"
+    assert escribir_oculta("ñu", "•x•") == "ñxu"
+    assert escribir_oculta("ñu", "x••") == "xñu"
+    assert escribir_oculta("abc", "•z") == "az"
+    assert escribir_oculta("abc", "••") == ""
+    assert escribir_oculta("abc", "•••") == "abc"
+    assert puntos("ñu") == "••"
+}
+
+test "guardar y cargar devuelve lo mismo" {
+    provide { std.sys.MemFs() } {
+        assert cargar("/casa")?.len() == 0
+        let lista: Vec<Guardado> = [Guardado { id: "1", nombre: "Tienda", equipo: "x.example.com", usuario: "ana" }]
+        guardar("/casa", lista)?
+        assert cargar("/casa")? == lista
+    }
+}
+
+test "la conexión lleva solo lo que usa cada acceso" {
+    let g = Guardado { equipo: "x.example.com", usuario: "ana", archivo_clave: "~/.ssh/id" }
+    let c = conexion(g, "/casa", "")
+    assert c.archivo_clave == "/casa/.ssh/id"
+    assert c.conocidos == "/casa/.ssh/known_hosts"
+    g.acceso = .Agente
+    assert conexion(g, "/casa", "").archivo_clave.is_empty()
+    g.protocolo = .Ftps
+    assert conexion(g, "/casa", "k").tls == "true"
+    g.puerto = "990"
+    assert conexion(g, "/casa", "k").tls.is_empty()
+    assert conexion(g, "/casa", "k").tls_directo == "true"
+}
+
+test "un archivo guardado por la versión anterior se sigue leyendo" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.make_dir_all("/casa/.config/artery")?
+        std.sys.Fs.write_atomic("/casa/.config/artery/servidores.json", std.bytes.of_str("[{\"id\":\"1\",\"nombre\":\"T\",\"protocolo\":\"Sftp\",\"equipo\":\"x\",\"puerto\":\"22\",\"usuario\":\"a\",\"carpeta\":\"\",\"acceso\":\"Clave\",\"archivo_clave\":\"~/.ssh/k\"}]"))?
+        let l = cargar("/casa")?
+        assert l.len() == 1
+        assert !l[0].con_frase
+    }
+}
+
+test "la frase de paso va en su campo, no como contraseña" {
+    let g = Guardado { equipo: "x", usuario: "a", archivo_clave: "/k", con_frase: true }
+    assert usa_secreto(g)
+    let c = conexion(g, "/casa", "secreto")
+    assert c.frase == "secreto"
+    assert c.clave.is_empty()
+}
+
+test "los datos del nombre anterior se mudan una sola vez" {
+    provide { std.sys.MemFs() } {
+        mudar("/casa")?
+        std.sys.Fs.make_dir_all("/casa/.config/cliente-sftp")?
+        std.sys.Fs.write_atomic("/casa/.config/cliente-sftp/servidores.json", std.bytes.of_str("[]"))?
+        mudar("/casa")?
+        assert std.sys.Fs.exists("/casa/.config/artery/servidores.json")?
+        guardar("/casa", [Guardado { id: "1" }])?
+        std.sys.Fs.make_dir_all("/casa/.config/cliente-sftp")?
+        mudar("/casa")?
+        assert cargar("/casa")?.len() == 1
+    }
+}
+
+test "se pide el tipo de clave que ya está guardado" {
+    assert tipos_conocidos("") == ""
+    assert tipos_conocidos("# Host h found: line 1\nh ssh-ed25519 AAAA\nh ssh-ed25519 AAAA\n") == "ssh-ed25519"
+    assert tipos_conocidos("|1|a|b ssh-rsa AAAA\nh ecdsa-sha2-nistp256 AAAA\n") == "rsa-sha2-512 rsa-sha2-256 ssh-rsa ecdsa-sha2-nistp256"
+    assert tipos_conocidos("@revoked h ssh-ed25519 AAAA\n") == ""
+}
+
+test "los datos de Phoenix FTP pasan a Artery" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.make_dir_all("/casa/.config/phoenix-ftp")?
+        std.sys.Fs.write_atomic("/casa/.config/phoenix-ftp/servidores.json", std.bytes.of_str("[{\"id\":\"9\"}]"))?
+        mudar("/casa")?
+        assert cargar("/casa")?[0].id == "9"
+        assert !std.sys.Fs.exists("/casa/.config/phoenix-ftp")?
+    }
+}

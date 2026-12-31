@@ -1,0 +1,455 @@
+/// Transferencias y operaciones con archivos: qué se le pide a rclone y qué se hace con cada respuesta.
+namespace cliente
+
+/// Peticiones abiertas. Viven fuera del estado porque son descriptores del sistema.
+pub struct Colas {
+    pub local: Vec<cliente.motor.Peticion>
+    pub remoto: Vec<cliente.motor.Peticion>
+    pub seguir: Vec<cliente.motor.Peticion>
+    pub operar: Vec<cliente.motor.Peticion>
+}
+
+struct Respuesta { motivo: Motivo, error: str, datos: str }
+
+@derive(std.Json)
+priv struct Trabajo { jobid: i64 = 0 }
+
+@derive(std.Json)
+priv struct CifrasRc { bytes: i64 = 0, totalBytes: i64 = 0, speed: f64 = 0.0 }
+
+@derive(std.Json)
+priv struct EstadoRc { finished: bool = false, success: bool = false, error: str = "" }
+
+@derive(std.Json)
+priv struct NumeroRc { jobid: i64 }
+
+@derive(std.Json)
+priv struct LimiteRc { rate: str }
+
+@derive(std.Json)
+priv struct GrupoRc { group: str }
+
+@derive(std.Json)
+priv struct MoverRc { srcFs: cliente.motor.Servidor, srcRemote: str, dstFs: cliente.motor.Servidor, dstRemote: str }
+
+@derive(std.Json)
+priv struct MoverCarpetaRc { srcFs: cliente.motor.Servidor, dstFs: cliente.motor.Servidor, deleteEmptySrcDirs: bool = true }
+
+fn cerrar(mut cola: Vec<cliente.motor.Peticion>) needs { std.sys.Net } {
+    while !cola.is_empty() {
+        let p = cola.pop_linear() catch { NotFound { .. } => return }
+        let cliente.motor.Peticion { fd, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+/// Envía la siguiente orden si el canal está libre.
+fn empujar(e: Entorno, mut c: Canal, mut cola: Vec<cliente.motor.Peticion>) -> str needs { std.sys.Net } {
+    if !cola.is_empty() || c.ordenes.is_empty() { return "" }
+    let o = c.ordenes.remove(0) catch { std.NotFound { .. } => return "" }
+    let p = cliente.motor.enviar(e.sesion, o.metodo, o.json) catch { cliente.motor.Fallo { mensaje } => return mensaje }
+    c.actual = o.motivo.clone()
+    c.espera = .Some(p.fd.borrow().raw_fd())
+    cola.push_linear(move p)
+    ""
+}
+
+/// Recoge la respuesta del canal, si ya está completa.
+fn recoger(mut c: Canal, mut cola: Vec<cliente.motor.Peticion>) -> Option<Respuesta> needs { std.sys.Net } {
+    if cola.is_empty() { return .None }
+    let fallo = ""
+    let listo = cliente.motor.avanzar(mut cola[0]) catch { cliente.motor.Fallo { mensaje } => {
+        fallo = mensaje
+        true
+    } }
+    if !listo { return .None }
+    let hecha = cola.pop_linear() catch { NotFound { .. } => return .None }
+    c.espera = .None
+    let cliente.motor.Peticion { fd, recibido } = move hecha
+    std.sys.Net.close_quiet(move fd)
+    let motivo = c.actual.clone()
+    if !fallo.is_empty() { return .Some(Respuesta { motivo, error: fallo, datos: "" }) }
+    let texto = recibido.to_str() catch { std.Malformed { .. } => return .Some(Respuesta { motivo, error: "El servidor devolvió nombres que no son UTF-8", datos: "" }) }
+    let datos = cliente.motor.cuerpo(texto) catch { cliente.motor.Fallo { mensaje } => return .Some(Respuesta { motivo, error: mensaje, datos: "" }) }
+    let entera = motivo is .Comparar || motivo is .VerBorrado { .. }
+    .Some(Respuesta { motivo, error: "", datos: if entera { texto } else { datos } })
+}
+
+// Transferencias
+
+/// Pone en marcha las copias que caben.
+fn lanzar(mut s: Modelo) {
+    for i in 0..s.tareas.len() {
+        if s.tareas[i].estado == .Espera && cliente.transferencias.activas(s.tareas) < s.ajustes.a_la_vez {
+            s.tareas[i].estado = .Activa
+            let l = s.tareas[i].llamada()
+            s.seguir.ordenes.push(Orden { motivo: .Iniciar { tarea: s.tareas[i].id }, metodo: l.metodo.clone(), json: l.json.clone() })
+        }
+    }
+}
+
+priv fn indice(s: Modelo, id: u64) -> Option<u64> {
+    for i in 0..s.tareas.len() { if s.tareas[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Prepara la copia de lo elegido en `lado` hacia el otro panel. Antes mira qué hay allí ahora.
+fn transferir(mut s: Modelo, lado: Lado) {
+    let c = s.conexion.clone() ?? return
+    if !s.trabajo.is_empty() || !s.remoto.error.is_empty() || s.huella.is_some() { return }
+    let origen = s.panel(lado)
+    let destino = s.panel(otro(lado))
+    let entradas = origen.seleccion()
+    if entradas.is_empty() { return }
+    let lugar = cliente.motor.ubicar(if lado == .Local { c } else { cliente.motor.este_equipo() }, destino.ruta)
+    s.envio = .Some(Envio { origen: lado, ruta_origen: origen.ruta.clone(), ruta_destino: destino.ruta.clone(), entradas })
+    s.trabajo = "Revisando ${nombre_corto(destino.ruta)}…"
+    s.modo = .Normal
+    s.operar.ordenes.push(Orden { motivo: .Comparar, metodo: "operations/list", json: cliente.motor.json_lugar(lugar) })
+}
+
+fn encolar(mut s: Modelo, como: cliente.transferencias.Choque) {
+    let v = s.envio.clone() ?? return
+    let c = s.conexion.clone() ?? return
+    let ocupados = v.ocupados.clone()
+    for x in v.entradas {
+        let choca = v.choques.contains(x.nombre)
+        if choca && como == .Omitir { continue }
+        let nombre = if choca && como == .Ambos { cliente.transferencias.nombre_libre(x.nombre, x.carpeta, ocupados) } else { x.nombre.clone() }
+        ocupados.push(nombre.clone())
+        let sube = v.origen == .Local
+        let equipo = cliente.motor.este_equipo()
+        s.tareas.push(cliente.transferencias.Tarea { id: s.siguiente, nombre: x.nombre.clone(), carpeta: x.carpeta, sube
+            origen: if sube { equipo.clone() } else { c.clone() }, ruta_origen: cliente.panel.unir(v.ruta_origen, x.nombre)
+            destino: if sube { c.clone() } else { equipo.clone() }, carpeta_destino: v.ruta_destino.clone(), nombre_destino: nombre
+            total: if x.carpeta { 0i64 } else { x.bytes }, en_sitio: sube && choca && como == .Reemplazar })
+        s.siguiente += 1
+    }
+    s.envio = .None
+    s.modo = .Normal
+    lanzar(mut s)
+}
+
+fn cancelar_tarea(mut s: Modelo, id: u64) {
+    let i = indice(s, id) ?? return
+    if s.tareas[i].terminada() { return }
+    s.tareas[i].estado = .Cancelada
+    // Sin número todavía, se detiene en cuanto rclone lo dé.
+    if s.tareas[i].trabajo > 0 { s.seguir.ordenes.push(detener(s.tareas[i].trabajo)) }
+    lanzar(mut s)
+}
+
+priv fn detener(trabajo: i64) -> Orden { Orden { motivo: .Detener, metodo: "job/stop", json: std.json.encode(NumeroRc { jobid: trabajo }) } }
+
+fn reintentar(mut s: Modelo, id: u64) {
+    let i = indice(s, id) ?? return
+    if !(s.tareas[i].estado == .Fallo || s.tareas[i].estado == .Cancelada) { return }
+    de_nuevo(mut s, i)
+    lanzar(mut s)
+}
+
+/// Pregunta por cada copia activa.
+fn latir(mut s: Modelo) {
+    if !s.seguir.ordenes.is_empty() || s.seguir.espera.is_some() { return }
+    for i in 0..s.tareas.len() {
+        if s.tareas[i].estado == .Activa && s.tareas[i].trabajo > 0 {
+            let id = s.tareas[i].id
+            let grupo = std.json.encode(GrupoRc { group: s.tareas[i].grupo() })
+            let numero = std.json.encode(NumeroRc { jobid: s.tareas[i].trabajo })
+            s.seguir.ordenes.push(Orden { motivo: .Cifras { tarea: id }, metodo: "core/stats", json: grupo })
+            s.seguir.ordenes.push(Orden { motivo: .Estado { tarea: id }, metodo: "job/status", json: numero })
+        }
+    }
+}
+
+priv fn fallar(mut s: Modelo, i: u64, mensaje: str) {
+    s.tareas[i].estado = .Fallo
+    s.tareas[i].error = cliente.motor.explicar(mensaje)
+    if s.tareas[i].intento < s.ajustes.reintentos { de_nuevo(mut s, i) }
+}
+
+/// Devuelve una copia a la cola, desde cero.
+priv fn de_nuevo(mut s: Modelo, i: u64) {
+    s.tareas[i].estado = .Espera
+    s.tareas[i].intento += 1
+    s.tareas[i].trabajo = 0
+    s.tareas[i].hechos = 0
+    s.tareas[i].velocidad = 0
+    s.tareas[i].error = ""
+}
+
+/// Pide a rclone los límites de velocidad de los ajustes. Afecta también a lo que ya está en marcha.
+fn limitar(mut s: Modelo) {
+    s.seguir.ordenes.push(Orden { motivo: .Limite, metodo: "core/bwlimit", json: std.json.encode(LimiteRc { rate: cliente.ajustes.limites(s.ajustes) }) })
+}
+
+/// Aplica una respuesta del seguimiento. Devuelve el panel que conviene recargar.
+fn seguir(mut s: Modelo, r: Respuesta) -> Option<Lado> {
+    match r.motivo {
+        .Iniciar { tarea } => {
+            let i = indice(s, tarea) ?? return .None
+            if !r.error.is_empty() { fallar(mut s, i, r.error) } else {
+                let t = std.json.decode<Trabajo>(r.datos) catch { std.json.Bad { .. } => Trabajo {} }
+                if t.jobid == 0 { fallar(mut s, i, "rclone no aceptó la copia") }
+                else if s.tareas[i].estado == .Cancelada { s.seguir.ordenes.push(detener(t.jobid)) }
+                else { s.tareas[i].trabajo = t.jobid }
+            }
+            lanzar(mut s)
+            .None
+        }
+        .Cifras { tarea } => {
+            let i = indice(s, tarea) ?? return .None
+            if r.error.is_empty() && s.tareas[i].estado == .Activa {
+                let c = std.json.decode<CifrasRc>(r.datos) catch { std.json.Bad { .. } => return .None }
+                s.tareas[i].hechos = c.bytes
+                if c.totalBytes > 0 { s.tareas[i].total = c.totalBytes }
+                s.tareas[i].velocidad = if c.speed > 0.0 { c.speed.to_i64() } else { 0i64 }
+            }
+            .None
+        }
+        .Estado { tarea } => {
+            let i = indice(s, tarea) ?? return .None
+            if s.tareas[i].estado != .Activa { return .None }
+            if !r.error.is_empty() { fallar(mut s, i, r.error) } else {
+                let e = std.json.decode<EstadoRc>(r.datos) catch { std.json.Bad { .. } => return .None }
+                if !e.finished { return .None }
+                if e.success {
+                    s.tareas[i].estado = .Lista
+                    s.tareas[i].hechos = s.tareas[i].total
+                    copia_hecha(mut s, tarea)
+                } else { fallar(mut s, i, e.error) }
+            }
+            let sube = s.tareas[i].sube
+            let destino = s.tareas[i].carpeta_destino.clone()
+            let mismo = !sube || (if s.conexion is .Some(c) { c == s.tareas[i].destino } else { false })
+            lanzar(mut s)
+            if cliente.transferencias.pendientes(s.tareas) == 0 { s.por_avisar = s.ajustes.avisar }
+            let lado: Lado = if sube { .Remoto } else { .Local }
+            if mismo && s.panel(lado).ruta == destino { .Some(lado) } else { .None }
+        }
+        .Limite => {
+            if !r.error.is_empty() { s.aviso = "No se pudo aplicar el límite de velocidad. ${r.error}" }
+            .None
+        }
+        _ => .None
+    }
+}
+
+// Operaciones con archivos
+
+fn nueva_carpeta(mut s: Modelo, lado: Lado) {
+    s.modo = .Carpeta { lado }
+    s.texto = ""
+    s.pega = ""
+}
+
+fn pedir_nombre(mut s: Modelo, lado: Lado) {
+    let elegidos = s.panel(lado).elegidos.clone()
+    if elegidos.len() != 1 { return }
+    s.modo = .Nombre { lado, nombre: elegidos[0].clone() }
+    s.texto = elegidos[0].clone()
+    s.pega = ""
+}
+
+fn pedir_borrado(mut s: Modelo, lado: Lado) {
+    if !s.panel(lado).elegidos.is_empty() { s.modo = .Borrado { lado } }
+}
+
+priv fn libre(ruta: str) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(ruta) catch { std.sys.IoError { .. } => true }) }
+
+priv fn crear_carpeta(mut s: Modelo, lado: Lado, nombre: str) -> bool needs { std.sys.Fs } {
+    let ruta = cliente.panel.unir(s.panel(lado).ruta, nombre)
+    if lado == .Local {
+        if !libre(ruta) {
+            s.pega = "Ya existe algo con ese nombre."
+            return false
+        }
+        std.sys.Fs.create_dir(ruta) catch { std.sys.IoError { kind, .. } => {
+            s.pega = "No se pudo crear: ${kind.message()}"
+            return false
+        } }
+        s.modo = .Normal
+        return true
+    }
+    let c = s.conexion.clone() ?? return false
+    let l = cliente.motor.json_lugar(cliente.motor.ubicar(c, ruta))
+    s.despues = .Some(Orden { motivo: .Hecho { que: "crear $nombre" }, metodo: "operations/mkdir", json: l.clone() })
+    s.trabajo = "Creando $nombre…"
+    s.operar.ordenes.push(Orden { motivo: .VerNombre, metodo: "operations/stat", json: l })
+    false
+}
+
+priv fn renombrar(mut s: Modelo, lado: Lado, viejo: str, nombre: str) -> bool needs { std.sys.Fs } {
+    if viejo == nombre {
+        s.modo = .Normal
+        return false
+    }
+    let p = s.panel(lado)
+    let de = cliente.panel.unir(p.ruta, viejo)
+    let a = cliente.panel.unir(p.ruta, nombre)
+    if lado == .Local {
+        if !libre(a) {
+            s.pega = "Ya existe algo con ese nombre."
+            return false
+        }
+        std.sys.Fs.rename(de, a) catch { std.sys.IoError { kind, .. } => {
+            s.pega = "No se pudo renombrar: ${kind.message()}"
+            return false
+        } }
+        s.modo = .Normal
+        return true
+    }
+    let c = s.conexion.clone() ?? return false
+    let carpeta = false
+    for x in p.entradas { if x.nombre == viejo { carpeta = x.carpeta } }
+    let desde = cliente.motor.ubicar(c, de)
+    let hasta = cliente.motor.ubicar(c, a)
+    let motivo: Motivo = .Hecho { que: "renombrar $viejo" }
+    s.despues = .Some(if carpeta {
+        Orden { motivo, metodo: "sync/move", json: std.json.encode(MoverCarpetaRc { srcFs: cliente.motor.enraizar(c, de), dstFs: cliente.motor.enraizar(c, a) }) }
+    } else {
+        Orden { motivo, metodo: "operations/movefile", json: std.json.encode(MoverRc { srcFs: desde.servidor.clone(), srcRemote: desde.ruta.clone(), dstFs: hasta.servidor.clone(), dstRemote: hasta.ruta.clone() }) }
+    })
+    s.trabajo = "Renombrando $viejo…"
+    s.operar.ordenes.push(Orden { motivo: .VerNombre, metodo: "operations/stat", json: cliente.motor.json_lugar(hasta) })
+    false
+}
+
+/// La conexión, pero sin seguir enlaces: borrar nunca debe entrar en lo que hay detrás de uno.
+priv fn sin_enlaces(c: cliente.motor.Servidor) -> cliente.motor.Servidor {
+    let r = c.clone()
+    if r.tipo == "sftp" { r.sin_enlaces = "true" }
+    r
+}
+
+priv fn borrar_elegidos(mut s: Modelo, lado: Lado) -> bool needs { std.sys.Process } {
+    let p = s.panel(lado)
+    let elegidas = p.seleccion()
+    s.modo = .Normal
+    if elegidas.is_empty() { return false }
+    if lado == .Local {
+        for x in elegidas {
+            cliente.servidores.a_la_papelera(cliente.panel.unir(p.ruta, x.nombre)) catch { cliente.motor.Fallo { mensaje } => {
+                s.aviso = mensaje
+                return true
+            } }
+        }
+        return true
+    }
+    let c = s.conexion.clone() ?? return false
+    s.borrados = elegidas
+    s.trabajo = "Borrando…"
+    s.operar.ordenes.push(Orden { motivo: .VerBorrado { ruta: p.ruta.clone() }, metodo: "operations/list", json: cliente.motor.json_lugar(cliente.motor.ubicar(sin_enlaces(c), p.ruta)) })
+    false
+}
+
+/// Ejecuta lo que confirma la barra. Devuelve `true` si hay que recargar el panel del modo.
+fn confirmar(mut s: Modelo) -> Option<Lado> needs { std.sys.Fs, std.sys.Process } {
+    if !s.trabajo.is_empty() { return .None }
+    let modo = s.modo.clone()
+    match modo {
+        .Carpeta { lado } => {
+            s.pega = cliente.transferencias.revisar_nombre(s.texto)
+            let nombre = s.texto.clone()
+            if s.pega.is_empty() && crear_carpeta(mut s, lado, nombre) { .Some(lado) } else { .None }
+        }
+        .Nombre { lado, nombre } => {
+            s.pega = cliente.transferencias.revisar_nombre(s.texto)
+            let nuevo = s.texto.clone()
+            if s.pega.is_empty() && renombrar(mut s, lado, nombre, nuevo) { .Some(lado) } else { .None }
+        }
+        .Borrado { lado } => if borrar_elegidos(mut s, lado) { .Some(lado) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn avisar(mut s: Modelo, mensaje: str) { s.aviso = if s.aviso.is_empty() { mensaje.clone() } else { "${s.aviso}\n$mensaje" } }
+
+/// Aplica una respuesta del canal de operaciones. Devuelve `true` si cambió algo en el servidor.
+fn operado(mut s: Modelo, r: Respuesta) -> bool {
+    match r.motivo {
+        .Comparar => {
+            s.trabajo = ""
+            if !r.error.is_empty() {
+                s.envio = .None
+                avisar(mut s, "No se pudo revisar el destino. ${cliente.motor.explicar(r.error)}")
+                return false
+            }
+            let hay = cliente.motor.entradas(r.datos) catch { cliente.motor.Fallo { mensaje } => {
+                s.envio = .None
+                avisar(mut s, mensaje)
+                return false
+            } }
+            let v = s.envio.clone() ?? return false
+            for x in hay { v.ocupados.push(x.nombre.clone()) }
+            for x in v.entradas { if v.ocupados.contains(x.nombre) { v.choques.push(x.nombre.clone()) } }
+            let limpio = v.choques.is_empty()
+            s.envio = .Some(move v)
+            if limpio {
+                encolar(mut s, .Omitir)
+                return false
+            }
+            let sube = if s.envio is .Some(x) { x.origen == .Local } else { true }
+            match if sube { s.ajustes.al_subir } else { s.ajustes.al_bajar } {
+                .Preguntar => s.modo = .Conflicto
+                .Reemplazar => encolar(mut s, .Reemplazar)
+                .Omitir => encolar(mut s, .Omitir)
+                .Ambos => encolar(mut s, .Ambos)
+            }
+            false
+        }
+        .VerNombre => {
+            let sigue = s.despues.clone() ?? return false
+            s.despues = .None
+            if !r.error.is_empty() || !r.datos.contains("\"item\": null") && !r.datos.contains("\"item\":null") {
+                s.trabajo = ""
+                s.pega = if r.error.is_empty() { "Ya existe algo con ese nombre." } else { cliente.motor.explicar(r.error) }
+                return false
+            }
+            s.modo = .Normal
+            s.operar.ordenes.push(sigue)
+            false
+        }
+        .VerBorrado { ruta } => {
+            let elegidas = s.borrados.clone()
+            s.borrados = []
+            let c = s.conexion.clone() ?? return false
+            if !r.error.is_empty() {
+                s.trabajo = ""
+                avisar(mut s, "No se borró nada. ${cliente.motor.explicar(r.error)}")
+                return false
+            }
+            let reales = cliente.motor.entradas(r.datos) catch { cliente.motor.Fallo { mensaje } => {
+                s.trabajo = ""
+                avisar(mut s, "No se borró nada. $mensaje")
+                return false
+            } }
+            for x in elegidas {
+                let carpeta = false
+                let real = false
+                for y in reales { if y.nombre == x.nombre {
+                    real = true
+                    carpeta = y.carpeta
+                } }
+                if !real && x.carpeta {
+                    avisar(mut s, "${x.nombre} es un enlace a otra carpeta. No se borró, para no tocar lo que hay dentro.")
+                    continue
+                }
+                let l = cliente.motor.ubicar(if carpeta { sin_enlaces(c) } else { c.clone() }, cliente.panel.unir(ruta, x.nombre))
+                s.operar.ordenes.push(Orden { motivo: .Hecho { que: "borrar ${x.nombre}" }, metodo: if carpeta { "operations/purge" } else { "operations/deletefile" }, json: cliente.motor.json_lugar(l) })
+            }
+            if s.operar.ordenes.is_empty() { s.trabajo = "" }
+            false
+        }
+        .VerEdicion { edicion } => {
+            vista_edicion(mut s, edicion, r.error, r.datos)
+            false
+        }
+        .Hecho { que } => {
+            if !r.error.is_empty() { avisar(mut s, "No se pudo $que. ${cliente.motor.explicar(r.error)}") }
+            if s.operar.ordenes.is_empty() { s.trabajo = "" }
+            s.operar.ordenes.is_empty()
+        }
+        _ => false
+    }
+}

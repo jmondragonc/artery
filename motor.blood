@@ -1,0 +1,245 @@
+/// Acceso a `rclone rcd`: arranque del proceso y peticiones HTTP que no bloquean la ventana.
+namespace cliente.motor
+
+/// Fallo con un mensaje listo para mostrar.
+pub struct Fallo { pub mensaje: str }
+
+/// Un archivo o carpeta, tal como lo describe `operations/list`.
+@derive(std.Json, Eq)
+pub struct Entrada {
+    @std.Json(rename: "Name") pub nombre: str
+    @std.Json(rename: "Size") pub bytes: i64
+    @std.Json(rename: "ModTime") pub fecha: str
+    @std.Json(rename: "IsDir") pub carpeta: bool
+}
+
+@derive(std.Json)
+priv struct Listado { list: Option<Vec<Entrada>> = .None }
+
+@derive(std.Json)
+priv struct ErrorRc { error: str }
+
+@derive(std.Json)
+priv struct Oscurecer { clear: str }
+
+@derive(std.Json)
+priv struct Oscurecida { obscured: str }
+
+/// Datos de conexión para rclone. `clave` ya viene oscurecida.
+@derive(std.Json, Eq)
+pub struct Servidor {
+    @std.Json(rename: "type") pub tipo: str = "sftp"
+    @std.Json(rename: "_root") pub raiz: str = ""
+    @std.Json(rename: "host", omit_empty: true) pub equipo: str = ""
+    @std.Json(rename: "port", omit_empty: true) pub puerto: str = ""
+    @std.Json(rename: "user", omit_empty: true) pub usuario: str = ""
+    @std.Json(rename: "pass", omit_empty: true) pub clave: str = ""
+    @std.Json(rename: "key_file", omit_empty: true) pub archivo_clave: str = ""
+    @std.Json(rename: "known_hosts_file", omit_empty: true) pub conocidos: str = ""
+    @std.Json(rename: "host_key_algorithms", omit_empty: true) pub algoritmos: str = ""
+    @std.Json(rename: "explicit_tls", omit_empty: true) pub tls: str = ""
+    @std.Json(rename: "disable_tls13", omit_empty: true) pub sin_tls13: str = ""
+    @std.Json(rename: "tls", omit_empty: true) pub tls_directo: str = ""
+    @std.Json(rename: "copy_links", omit_empty: true) pub seguir_enlaces: str = ""
+    @std.Json(rename: "skip_links", omit_empty: true) pub sin_enlaces: str = ""
+    @std.Json(rename: "key_file_pass", omit_empty: true) pub frase: str = ""
+}
+
+/// El disco de este equipo, visto como un servidor más.
+pub fn este_equipo() -> Servidor { Servidor { tipo: "local", seguir_enlaces: "true" } }
+
+@derive(std.Json)
+priv struct PedirLista {
+    @std.Json(rename: "fs") servidor: Servidor
+    @std.Json(rename: "remote") ruta: str
+}
+
+/// Dirección y credenciales de la sesión actual de rclone.
+pub struct Sesion {
+    pub puerto: u16
+    pub autorizacion: str
+}
+
+/// Petición en curso. La ventana despierta cuando `fd` tiene datos.
+pub struct Peticion {
+    pub fd: std.os.Fd
+    pub recibido: std.bytes.Bytes
+}
+
+/// Extrae el puerto de la línea con la que rclone anuncia su dirección.
+pub fn puerto_anunciado(texto: str) -> Option<u16> {
+    let marca = "http://127.0.0.1:"
+    let i = texto.find(marca) catch { NotFound { .. } => return .None }
+    let desde = i + marca.len()
+    let fin = desde
+    while fin < texto.len() && texto.byte(fin) >= '0' && texto.byte(fin) <= '9' { fin += 1 }
+    // Sin el carácter siguiente, el número podría estar incompleto.
+    if fin == desde || fin == texto.len() { return .None }
+    let n = std.num.parse_u64(texto[desde..fin]) catch { _ => return .None }
+    if n == 0 || n > 65535 { return .None }
+    .Some(n.to_u16())
+}
+
+/// Separa el cuerpo de una respuesta HTTP/1.0 y convierte los errores de rclone en `Fallo`.
+pub fn cuerpo(respuesta: str) -> str fails { Fallo } {
+    let corte = respuesta.find("\r\n\r\n") catch { NotFound { .. } => fail Fallo { mensaje: "Respuesta incompleta de rclone" } }
+    let datos = respuesta[corte + 4..respuesta.len()].clone()
+    if respuesta.starts_with("HTTP/1.0 200") || respuesta.starts_with("HTTP/1.1 200") { return datos }
+    let e = std.json.decode<ErrorRc>(datos) catch { std.json.Bad { .. } => fail Fallo { mensaje: "rclone devolvió un error sin detalle" } }
+    fail Fallo { mensaje: e.error }
+}
+
+/// Lee el listado, con las carpetas primero y cada grupo por nombre.
+pub fn entradas(respuesta: str) -> Vec<Entrada> fails { Fallo } {
+    let datos = cuerpo(respuesta)?
+    let l = std.json.decode<Listado>(datos) catch { std.json.Bad { .. } => fail Fallo { mensaje: "No se entendió el listado de rclone" } }
+    let todas = l.list ?? []
+    let orden: Vec<Entrada> = []
+    for e in todas { if e.carpeta { orden.push(e.clone()) } }
+    for e in todas { if !e.carpeta { orden.push(e.clone()) } }
+    orden
+}
+
+/// Arranca rclone solo en 127.0.0.1, con puerto y credenciales nuevos. Van por entorno, no por argumentos.
+pub fn arrancar(rclone: str) -> (std.sys.IoChild, Sesion) needs { std.sys.Process, std.sys.Env, std.sys.Random } fails { Fallo } {
+    let azar = std.sys.Random.bytes(48) catch { std.os.Errno { .. } => fail Fallo { mensaje: "El sistema no dio números aleatorios" } }
+    let usuario = std.enc.hex_str(azar.view_of()[0..16])
+    let clave = std.enc.hex_str(azar.view_of()[16..48])
+    let entorno: Vec<str> = []
+    for par in std.sys.Env.vars() {
+        let (nombre, valor) = par
+        // La configuración personal de rclone no debe cambiar esta sesión.
+        if !nombre.starts_with("RCLONE_") { entorno.push("$nombre=$valor") }
+    }
+    entorno.push("RCLONE_RC_ADDR=127.0.0.1:0")
+    entorno.push("RCLONE_RC_USER=$usuario")
+    entorno.push("RCLONE_RC_PASS=$clave")
+    entorno.push("RCLONE_CONFIG=/dev/null")
+    // `setpriv` hace que el sistema termine rclone si la app muere sin poder cerrarlo.
+    let orden = std.sys.command("/usr/bin/setpriv")
+    orden.args.push("--pdeathsig")
+    orden.args.push("TERM")
+    orden.args.push(rclone.clone())
+    orden.args.push("rcd")
+    orden.env = .Some(move entorno)
+    let opciones = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let hijo = std.sys.spawn_io(orden, opciones) catch { std.sys.IoError { .. } => fail Fallo { mensaje: "No se pudo iniciar rclone en $rclone" } }
+    let salida = std.bytes.Bytes.new()
+    for _ in 0..50 {
+        let _ = try hijo.read_stderr_within(mut salida, 100000000)
+        let texto = salida.to_str() catch { std.Malformed { .. } => "" }
+        if puerto_anunciado(texto) is .Some(puerto) {
+            let par = "$usuario:$clave"
+            let autorizacion = std.enc.base64_str(std.bytes.of_str(par), .Standard)
+            return (move hijo, Sesion { puerto, autorizacion })
+        }
+    }
+    (move hijo).abort()
+    fail Fallo { mensaje: "rclone no respondió en 5 segundos" }
+}
+
+priv fn pedir(s: Sesion, metodo: str, json: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(s.puerto), .None)?
+    let largo = json.len()
+    // HTTP/1.0: rclone cierra al terminar y no trocea la respuesta.
+    let texto = "POST /$metodo HTTP/1.0\r\nHost: 127.0.0.1\r\nAuthorization: Basic ${s.autorizacion}\r\nContent-Type: application/json\r\nContent-Length: $largo\r\n\r\n$json"
+    std.sys.Net.send(fd, std.bytes.of_str(texto)) catch { std.sys.IoError { kind, path } => {
+        std.sys.Net.close_quiet(move fd)
+        fail std.sys.IoError { kind, path }
+    } }
+    move fd
+}
+
+/// Un sitio concreto: servidor con su raíz y ruta relativa a ella, como los pide rclone.
+@derive(Eq)
+pub struct Lugar { pub servidor: Servidor, pub ruta: str }
+
+/// Sitúa `ruta` con raíz fija ("/" o la carpeta inicial), para que rclone reutilice la conexión.
+pub fn ubicar(servidor: Servidor, ruta: str) -> Lugar {
+    let destino = servidor.clone()
+    let absoluta = ruta.starts_with("/")
+    destino.raiz = if absoluta { "/" } else { "" }
+    Lugar { servidor: destino, ruta: if absoluta { ruta[1..ruta.len()].clone() } else { ruta.clone() } }
+}
+
+/// Sitúa una carpeta como raíz. Lo piden las operaciones que recorren la carpeta entera.
+pub fn enraizar(servidor: Servidor, ruta: str) -> Servidor {
+    let destino = servidor.clone()
+    destino.raiz = ruta.clone()
+    destino
+}
+
+/// Llama a rclone sin esperar la respuesta.
+pub fn enviar(s: Sesion, metodo: str, json: str) -> Peticion needs { std.sys.Net } fails { Fallo } {
+    let fd = pedir(s, metodo, json) catch { std.sys.IoError { kind, .. } => fail Fallo { mensaje: "No se pudo hablar con rclone: ${kind.message()}" } }
+    std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { kind, .. } => {
+        std.sys.Net.close_quiet(move fd)
+        fail Fallo { mensaje: "No se pudo preparar la conexión: ${kind.message()}" }
+    } }
+    Peticion { fd: move fd, recibido: std.bytes.Bytes.new() }
+}
+
+/// Datos para las llamadas que reciben un solo sitio.
+pub fn json_lugar(l: Lugar) -> str { std.json.encode(PedirLista { servidor: l.servidor.clone(), ruta: l.ruta.clone() }) }
+
+/// Pide el contenido de `ruta` sin esperar la respuesta.
+pub fn listar(s: Sesion, servidor: Servidor, ruta: str) -> Peticion needs { std.sys.Net } fails { Fallo } {
+    enviar(s, "operations/list", json_lugar(ubicar(servidor, ruta)))?
+}
+
+/// Lee lo disponible. Devuelve `true` cuando la respuesta está completa.
+pub fn avanzar(mut p: Peticion) -> bool needs { std.sys.Net } fails { Fallo } {
+    while true {
+        let n = std.sys.Net.recv_upto(p.fd, mut p.recibido, 65536) catch { std.sys.IoError { kind, .. } => {
+            if kind is .WouldBlock { return false }
+            fail Fallo { mensaje: "Se cortó la conexión con rclone: ${kind.message()}" }
+        } }
+        if n == 0 { return true }
+    }
+    false
+}
+
+/// Oscurece una contraseña como la espera rclone. Espera la respuesta, que es local e inmediata.
+pub fn oscurecer(s: Sesion, clave: str) -> str needs { std.sys.Net } fails { Fallo } {
+    let fd = pedir(s, "core/obscure", std.json.encode(Oscurecer { clear: clave.clone() })) catch { std.sys.IoError { kind, .. } => fail Fallo { mensaje: "No se pudo hablar con rclone: ${kind.message()}" } }
+    let p = Peticion { fd: move fd, recibido: std.bytes.Bytes.new() }
+    let listo = try avanzar(mut p)
+    let Peticion { fd: cerrar, recibido } = move p
+    std.sys.Net.close_quiet(move cerrar)
+    let _ = listo?
+    let texto = recibido.to_str() catch { std.Malformed { .. } => fail Fallo { mensaje: "Respuesta no válida de rclone" } }
+    let datos = cuerpo(texto)?
+    let o = std.json.decode<Oscurecida>(datos) catch { std.json.Bad { .. } => fail Fallo { mensaje: "Respuesta no válida de rclone" } }
+    o.obscured
+}
+
+/// Cierra las peticiones que quedaron sin terminar.
+pub fn descartar(move cola: Vec<Peticion>) needs { std.sys.Net } {
+    (move cola).drain_with { move p =>
+        let Peticion { fd, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+/// El servidor no está en `known_hosts` y falta que la persona lo apruebe.
+pub fn es_desconocido(mensaje: str) -> bool {
+    mensaje.contains("knownhosts: key is unknown") || (mensaje.contains("known_hosts") && mensaje.contains("no such file"))
+}
+
+/// Traduce los errores habituales. Los demás se muestran tal como llegan.
+pub fn explicar(mensaje: str) -> str {
+    if mensaje.contains("knownhosts: key mismatch") { return "La huella del servidor no coincide con la guardada en ~/.ssh/known_hosts. Puede ser una reinstalación o alguien que intercepta la conexión. No se conectó." }
+    if mensaje.contains("unable to authenticate") || mensaje.contains("530 ") { return "El servidor rechazó el acceso. Revisa el usuario y la clave o contraseña." }
+    if mensaje.contains("passphrase protected") { return "La clave SSH tiene frase de paso. Escríbela en Editar servidor." }
+    if mensaje.contains("decryption password incorrect") { return "La frase de paso de la clave SSH no es correcta." }
+    if mensaje.contains("x509:") { return "El certificado del servidor no es de confianza. No se conectó." }
+    if mensaje.contains("failed to remove directories") { return "La carpeta no quedó vacía. Puede contener enlaces, que no se tocan, o archivos protegidos." }
+    if mensaje.contains("no space left") { return "No queda espacio en el destino." }
+    if mensaje.contains("no such host") { return "No existe ningún servidor con ese nombre." }
+    if mensaje.contains("connection refused") { return "El servidor no acepta conexiones en ese puerto." }
+    if mensaje.contains("i/o timeout") { return "El servidor no respondió a tiempo." }
+    if mensaje.contains("directory not found") { return "La carpeta no existe." }
+    if mensaje.contains("permission denied") || mensaje.contains("Permission denied") || mensaje.contains("SSH_FX_PERMISSION_DENIED") { return "El servidor o tu equipo no dan permiso para esto." }
+    if mensaje.contains("failed to read private key") || mensaje.contains("key_file") { return "No se pudo leer el archivo de clave: $mensaje" }
+    mensaje.clone()
+}

@@ -1,0 +1,54 @@
+namespace cliente.transferencias
+
+priv fn tarea(carpeta: bool) -> Tarea {
+    Tarea { id: 7, nombre: "año", carpeta, sube: true, origen: cliente.motor.este_equipo(), ruta_origen: "/casa/año"
+        destino: cliente.motor.Servidor { equipo: "x" }, carpeta_destino: "public", nombre_destino: "año (2)" }
+}
+
+test "nombre libre conserva la extensión" {
+    assert nombre_libre("a.txt", false, ["b.txt"]) == "a.txt"
+    assert nombre_libre("a.txt", false, ["a.txt", "a (2).txt"]) == "a (3).txt"
+    assert nombre_libre("v1.2", true, ["v1.2"]) == "v1.2 (2)"
+    assert nombre_libre(".env", false, [".env"]) == ".env (2)"
+}
+
+test "un archivo se copia desde la raíz fija de cada lado" {
+    let l = tarea(false).llamada()
+    assert l.metodo == "operations/copyfile"
+    assert l.json.contains("\"srcRemote\":\"casa/año\"")
+    assert l.json.contains("\"dstRemote\":\"public/año (2)\"")
+    assert l.json.contains("\"_group\":\"t7-0\"")
+    assert l.json.contains("\"_config\":{\"IgnoreTimes\":true,\"Inplace\":false}")
+}
+
+test "una carpeta se copia entera, también las vacías" {
+    let l = tarea(true).llamada()
+    assert l.metodo == "sync/copy"
+    assert l.json.contains("\"_root\":\"/casa/año\"")
+    assert l.json.contains("\"_root\":\"public/año (2)\"")
+    assert l.json.contains("\"createEmptySrcDirs\":true")
+}
+
+test "nombres que no sirven" {
+    assert revisar_nombre("ñandú") == ""
+    assert !revisar_nombre("a/b").is_empty()
+    assert !revisar_nombre("..").is_empty()
+    assert !revisar_nombre("  ").is_empty()
+}
+
+test "resumen de la cola" {
+    let t = tarea(false)
+    t.estado = .Lista
+    let u = tarea(false)
+    assert resumen([t, u]) == "1 en curso, 1 lista"
+}
+
+test "el temporal se oculta solo mientras la copia está en marcha" {
+    let t = tarea(false)
+    t.estado = .Activa
+    assert es_temporal([t.clone()], "año (2).24d539fc.partial")
+    assert !es_temporal([t.clone()], "otro.24d539fc.partial")
+    assert !es_temporal([t.clone()], "año (2)")
+    t.estado = .Fallo
+    assert !es_temporal([t], "año (2).24d539fc.partial")
+}

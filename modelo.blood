@@ -1,0 +1,283 @@
+/// Estado de la aplicación y mensajes de la interfaz.
+namespace cliente
+
+@derive(Copy, Eq)
+pub enum Lado { Local, Remoto }
+
+@derive(Copy, Eq)
+pub enum Campo { Direccion, Equipo, Puerto, Usuario, Carpeta, ArchivoClave, Contrasena, Nombre }
+
+pub enum Accion {
+    Elegir { nombre: str, sumar: bool }
+    Abrir { nombre: str }
+    Ir { ruta: str }
+    Atras
+    Adelante
+    /// Elige hasta esta fila, con Mayús.
+    Extender { nombre: str }
+    Filtrar { texto: str }
+    Ocultos
+    Ordenar { columna: cliente.panel.Columna }
+    Rodar { filas: i64, caben: u64 }
+    Recargar
+}
+
+pub enum Msg {
+    Panel { lado: Lado, accion: Accion }
+    Llego { lado: Lado }
+    Conectar { indice: u64 }
+    Nuevo
+    Editar { indice: u64 }
+    /// Cierra la conexión y vuelve a la lista de servidores.
+    Servidores
+    /// Fija la carpeta actual en la barra de lugares, o la quita.
+    Fijar { lado: Lado }
+    /// Pide una ruta escrita.
+    PedirRuta { lado: Lado }
+    PedirBorrar
+    Borrar
+    CerrarForma
+    Escribir { campo: Campo, texto: str }
+    Protocolo { valor: cliente.servidores.Protocolo }
+    Acceso { valor: cliente.servidores.Acceso }
+    Guardar
+    Confiar
+    NoConfiar
+    Tema
+    // Transferencias
+    Transferir { lado: Lado }
+    Decidir { como: cliente.transferencias.Choque }
+    CancelarTarea { id: u64 }
+    Reintentar { id: u64 }
+    QuitarTarea { id: u64 }
+    Limpiar
+    Latido
+    // Operaciones con archivos
+    NuevaCarpeta { lado: Lado }
+    Renombrar { lado: Lado }
+    PedirBorrado { lado: Lado }
+    Nombrar { texto: str }
+    Confirmar
+    Dejar
+    // Avisos de lo que corre en segundo plano
+    Canal { operar: bool }
+    Ayuda
+    // Abrir con otro programa
+    /// Abre con el programa de la última vez, o pregunta si no hay.
+    AbrirArchivo { lado: Lado, nombre: str }
+    AbrirCon { lado: Lado, nombre: str }
+    BuscarPrograma { texto: str }
+    UsarPrograma { id: str }
+    CerrarEleccion
+    ResolverEdicion { id: u64, sube: bool }
+    TerminarEdicion
+    // Menú, arrastre y teclado
+    Menu { lado: Lado, nombre: str, x: f32, y: f32 }
+    CerrarMenu
+    /// Clic derecho en un campo de texto.
+    MenuTexto { campo: ui.Id, valor: str, secreto: bool }
+    HacerTexto { orden: cliente.seleccion.Orden }
+    /// Botón pulsado sobre un archivo. Puede acabar en selección o en arrastre.
+    Tomar { lado: Lado, nombre: str, x: f32, y: f32 }
+    Arrastrar { lado: Lado }
+    Soltar { lado: Lado, dentro: bool }
+    Mover { filas: i64, caben: u64 }
+    AbrirElegido
+    Superior
+    Foco { lado: Lado }
+    Todo
+    CerrarAviso
+    /// El puntero está sobre un botón: se explica qué hace.
+    Pista { de: ui.Id, texto: str, sitio: ui.Rect }
+    SinPista { de: ui.Id }
+    AbrirAjustes
+    CerrarAjustes
+    Ajustar { ajustes: cliente.ajustes.Ajustes }
+    UsarCarpeta
+    Cerrar
+    CerrarYa
+}
+
+/// Qué muestra la barra de acción.
+@derive(Eq)
+pub enum Modo {
+    Normal
+    Carpeta { lado: Lado }
+    Nombre { lado: Lado, nombre: str }
+    Borrado { lado: Lado }
+    Ruta { lado: Lado }
+    Conflicto
+    Salida
+}
+
+/// Explicación de un botón, junto a él.
+pub struct Pista { pub de: ui.Id, pub texto: str, pub sitio: ui.Rect }
+
+pub struct Presa { pub lado: Lado, pub nombre: str, pub x: f32, pub y: f32 }
+
+pub struct Menu { pub lado: Lado, pub x: f32, pub y: f32 }
+
+/// Menú de un campo de texto. La ventana completa el sitio y lo marcado antes de mostrarlo.
+pub struct MenuTexto {
+    pub campo: ui.Id
+    pub valor: str
+    /// El campo muestra puntos: su texto no se puede copiar.
+    pub secreto: bool = false
+    pub desde: u64 = 0
+    pub hasta: u64 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub listo: bool = false
+}
+
+/// Copia pedida, mientras se comprueba qué hay en el destino.
+pub struct Envio {
+    pub origen: Lado
+    pub ruta_origen: str
+    pub ruta_destino: str
+    pub entradas: Vec<cliente.motor.Entrada>
+    pub ocupados: Vec<str> = []
+    pub choques: Vec<str> = []
+}
+
+pub enum Motivo {
+    Iniciar { tarea: u64 }
+    Cifras { tarea: u64 }
+    Estado { tarea: u64 }
+    Detener
+    Limite
+    Comparar
+    VerNombre
+    VerEdicion { edicion: u64 }
+    /// La carpeta queda fijada al confirmar, aunque después se navegue a otra.
+    VerBorrado { ruta: str }
+    Hecho { que: str }
+}
+
+pub struct Orden { pub motivo: Motivo, pub metodo: str, pub json: str }
+
+/// Llamadas a rclone que se hacen de una en una.
+pub struct Canal {
+    pub ordenes: Vec<Orden> = []
+    pub actual: Motivo = .Detener
+    pub espera: Option<i32> = .None
+}
+
+/// Formulario de servidor.
+pub struct Forma {
+    pub direccion: str = ""
+    pub datos: cliente.servidores.Guardado = cliente.servidores.Guardado {}
+    pub contrasena: str = ""
+    pub error: str = ""
+    pub borrando: bool = false
+}
+
+pub struct Modelo {
+    pub tema: poraui.theme.Theme
+    pub servidores: Vec<cliente.servidores.Guardado> = []
+    /// Identificador del servidor abierto, o vacío.
+    pub activo: str = ""
+    /// Datos para rclone del servidor abierto, cuando ya están listos.
+    pub conexion: Option<cliente.motor.Servidor> = .None
+    pub local: cliente.panel.Panel
+    /// Carpetas habituales de este equipo.
+    pub habituales: Vec<str> = []
+    pub casa: str = ""
+    pub remoto: cliente.panel.Panel = cliente.panel.Panel {}
+    pub forma: Forma = Forma {}
+    /// Muestra el formulario en lugar de los paneles.
+    pub editando: bool = false
+    pub huella: Option<cliente.servidores.Huella> = .None
+    pub aviso: str = ""
+    pub ajustes: cliente.ajustes.Ajustes = cliente.ajustes.Ajustes {}
+    /// Muestra los ajustes en lugar de los paneles.
+    pub ajustando: bool = false
+    /// Terminó la cola y falta avisar en el escritorio.
+    pub por_avisar: bool = false
+    pub foco: Lado = .Local
+    pub modo: Modo = .Normal
+    /// Nombre que se está escribiendo en la barra.
+    pub texto: str = ""
+    /// Problema del nombre escrito.
+    pub pega: str = ""
+    pub envio: Option<Envio> = .None
+    pub tareas: Vec<cliente.transferencias.Tarea> = []
+    pub siguiente: u64 = 1
+    /// Seguimiento de las transferencias.
+    pub seguir: Canal = Canal {}
+    /// Operaciones con archivos del servidor.
+    pub operar: Canal = Canal {}
+    /// Operación en curso, para mostrarla. Vacía si no hay ninguna.
+    pub trabajo: str = ""
+    /// Lo que se hará si el nombre nuevo está libre.
+    pub despues: Option<Orden> = .None
+    pub borrados: Vec<cliente.motor.Entrada> = []
+    pub menu: Option<Menu> = .None
+    pub menu_texto: Option<MenuTexto> = .None
+    /// Orden elegida en ese menú, hasta que el campo recupere el foco.
+    pub por_hacer: Option<cliente.seleccion.Orden> = .None
+    pub eleccion: Option<Eleccion> = .None
+    /// Archivos del servidor abiertos con otro programa.
+    pub ediciones: Vec<Edicion> = []
+    pub pista: Option<Pista> = .None
+    pub presa: Option<Presa> = .None
+    pub arrastre: Option<Lado> = .None
+    /// Encargos sin terminar del proceso ayudante.
+    pub ayudas: u64 = 0
+    /// Se está guardando el formulario.
+    pub guardando: bool = false
+}
+
+pub fn Modelo.abierto(s: Modelo) -> Option<cliente.servidores.Guardado> {
+    for g in s.servidores { if g.id == s.activo { return .Some(g.clone()) } }
+    .None
+}
+
+pub fn Modelo.panel(s: Modelo, lado: Lado) -> cliente.panel.Panel { if lado == .Local { s.local.clone() } else { s.remoto.clone() } }
+
+/// Barra de lugares de un panel: los habituales y después los fijados.
+pub fn Modelo.lugares(s: Modelo, lado: Lado) -> Vec<cliente.panel.Miga> {
+    let r: Vec<cliente.panel.Miga> = []
+    if lado == .Local {
+        r.push(cliente.panel.Miga { texto: "Personal", ruta: s.casa.clone() })
+        for x in s.habituales { r.push(cliente.panel.Miga { texto: nombre_corto(x), ruta: x.clone() }) }
+    } else {
+        r.push(cliente.panel.Miga { texto: "Inicio", ruta: "" })
+        r.push(cliente.panel.Miga { texto: "Raíz", ruta: "/" })
+        if s.abierto() is .Some(g) { if !g.carpeta.is_empty() && g.carpeta != "/" { r.push(cliente.panel.Miga { texto: nombre_corto(g.carpeta), ruta: g.carpeta.clone() }) } }
+    }
+    for x in s.fijados(lado) { r.push(cliente.panel.Miga { texto: nombre_corto(x), ruta: x.clone() }) }
+    r
+}
+
+pub fn Modelo.fijados(s: Modelo, lado: Lado) -> Vec<str> {
+    if lado == .Local { return s.ajustes.lugares.clone() }
+    if s.abierto() is .Some(g) { g.lugares.clone() } else { [] }
+}
+
+pub fn otro(lado: Lado) -> Lado { if lado == .Local { .Remoto } else { .Local } }
+
+/// Nombre corto de una carpeta para mostrarlo en un botón.
+pub fn nombre_corto(ruta: str) -> str {
+    let m = cliente.panel.migas(ruta)
+    m[m.len() - 1].texto.clone()
+}
+
+/// Un archivo queda tomado, a la espera de saber si es un clic o un arrastre.
+pub fn Modelo.tomar(mut s: Modelo, lado: Lado, nombre: str, x: f32, y: f32) {
+    s.presa = .Some(Presa { lado, nombre: nombre.clone(), x, y })
+    s.arrastre = .None
+}
+
+/// Suelta lo tomado. Sin arrastre fue un clic, y deja elegido solo ese archivo. Devuelve si hay que copiar.
+pub fn Modelo.soltar(mut s: Modelo, dentro: bool) -> bool {
+    let p = s.presa.clone() ?? return false
+    let arrastrado = s.arrastre.is_some()
+    s.presa = .None
+    s.arrastre = .None
+    if !arrastrado {
+        if p.lado == .Local { s.local.elegir(p.nombre, false) } else { s.remoto.elegir(p.nombre, false) }
+        return false
+    }
+    dentro
+}

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Artery
+GenericName=Cliente de archivos remoto
+Comment=Sube y baja archivos por SFTP, FTP y FTPS
+Exec=@BIN@
+Icon=artery
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=sftp;ftp;ftps;ssh;servidor;archivos;
+StartupWMClass=artery
+StartupNotify=true

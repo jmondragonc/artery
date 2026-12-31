@@ -1,0 +1,96 @@
+/// Preferencias de la persona. Se guardan en cuanto cambian.
+namespace cliente.ajustes
+
+/// Qué hacer si el archivo ya existe en el destino.
+@derive(Copy, Eq, std.Json)
+pub enum SiExiste { Preguntar, Reemplazar, Omitir, Ambos }
+
+@derive(Eq, std.Json)
+pub struct Ajustes {
+    /// Copias simultáneas, de 1 a 10.
+    pub a_la_vez: u64 = 3
+    pub al_subir: SiExiste = .Preguntar
+    pub al_bajar: SiExiste = .Preguntar
+    /// Reintentos automáticos de una copia que falla.
+    pub reintentos: u64 = 0
+    /// MB por segundo, tal como se escribió. Vacío: sin límite.
+    pub limite_subida: str = ""
+    pub limite_bajada: str = ""
+    pub limpiar: bool = false
+    pub avisar: bool = false
+    /// Carpeta de este equipo al abrir. Vacía: la personal.
+    pub carpeta: str = ""
+    pub ocultos: bool = false
+    pub oscuro: bool = false
+    /// Carpetas de este equipo fijadas en la barra de lugares.
+    pub lugares: Vec<str> = []
+    /// Último programa usado con cada extensión.
+    pub programas: Vec<cliente.programas.Preferido> = []
+}
+
+/// Traduce un límite escrito a mano a lo que espera rclone. `None` si no se entiende.
+pub fn limite(texto: str) -> Option<str> {
+    let t = texto.trim().replace(",", ".")
+    if t.is_empty() { return .Some("off") }
+    let puntos: u64 = 0
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b == '.' { puntos += 1 } else if b < '0' || b > '9' { return .None }
+    }
+    if puntos > 1 || t.len() > 8 { return .None }
+    let n = std.num.parse_f64(t) catch { std.Malformed { .. } => return .None }
+    // Por debajo de 10 KB por segundo las conexiones se caen por inactividad.
+    if n < 0.01 { return .None }
+    .Some("${t}M")
+}
+
+/// Límites de subida y bajada para rclone. Uno mal escrito no limita.
+pub fn limites(a: Ajustes) -> str { "${limite(a.limite_subida) ?? "off"}:${limite(a.limite_bajada) ?? "off"}" }
+
+/// Deja en su rango lo que venga de un archivo editado a mano.
+pub fn sanear(a: Ajustes) -> Ajustes {
+    let r = a.clone()
+    r.a_la_vez = std.num.clamp(r.a_la_vez, 1u64, 10u64)
+    r.reintentos = std.num.min(r.reintentos, 5u64)
+    r
+}
+
+/// Carpeta local con la que abrir.
+pub fn carpeta_inicial(a: Ajustes, casa: str) -> str {
+    let c = cliente.panel.limpiar(a.carpeta)
+    if c.is_empty() || c == "~" { return casa.clone() }
+    if c.starts_with("~/") { return "$casa${c[1..c.len()]}" }
+    if c.starts_with("/") { c } else { cliente.panel.unir(casa, c) }
+}
+
+/// Carpetas habituales que declara el escritorio en `user-dirs.dirs`.
+pub fn carpetas_usuario(texto: str, casa: str) -> Vec<str> {
+    let r: Vec<str> = []
+    for clave in ["XDG_DOWNLOAD_DIR=", "XDG_DESKTOP_DIR=", "XDG_DOCUMENTS_DIR="] {
+        for l in texto.lines() {
+            if !l.starts_with(clave) { continue }
+            let ruta = cliente.panel.limpiar(l[clave.len()..l.len()].clone().replace("\"", "").replace("$$HOME", casa))
+            if ruta.starts_with("/") && ruta != casa { r.push(ruta) }
+        }
+    }
+    r
+}
+
+priv fn archivo(casa: str) -> str { "${cliente.servidores.carpeta_datos(casa)}/ajustes.json" }
+
+pub fn cargar(casa: str) -> Ajustes needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let ruta = archivo(casa)
+    let texto = std.sys.Fs.read_text(ruta) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return Ajustes {} }
+            fail cliente.motor.Fallo { mensaje: "No se pudieron leer los ajustes: ${kind.message()}. Se usan los de fábrica." }
+        }
+        std.Malformed { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado. Se usan los ajustes de fábrica." }
+    }
+    sanear(std.json.decode<Ajustes>(texto) catch { std.json.Bad { .. } => fail cliente.motor.Fallo { mensaje: "$ruta está dañado. Se usan los ajustes de fábrica." } })
+}
+
+pub fn guardar(casa: str, a: Ajustes) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    std.sys.Fs.make_dir_all(cliente.servidores.carpeta_datos(casa)) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
+    std.sys.Fs.write_atomic(archivo(casa), std.bytes.of_str(std.json.encode(a))) catch { std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: "No se pudieron guardar los ajustes: ${kind.message()}" } }
+}
