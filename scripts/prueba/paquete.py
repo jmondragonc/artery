@@ -273,9 +273,14 @@ def main():
             frente(app.pid)
             time.sleep(1)
         foto(f"4-{nombre}-final")
-        # Desconectar. En macOS deja sitio a los botones de la ventana.
-        clic(140 if MAC else 60, 24)
+        # Desconectar: con el botón de expulsar del panel y, la segunda vez, con el de arriba.
+        # En macOS, el de arriba deja sitio a los botones de la ventana.
+        if nombre == "sftp":
+            clic(marco(app.pid)[2] // 2 + 24, 103)
+        else:
+            clic(140 if MAC else 60, 24)
         time.sleep(1.5)
+        foto(f"4-{nombre}-desconectado")
     if app.poll() is not None:
         sys.exit(f"La app se cerró sola: {app.returncode}")
     def quedan():

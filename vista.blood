@@ -75,6 +75,26 @@ priv fn mando(mut v: ui.View<cliente.Msg>, visto: ui.Id, clave: str, texto: str,
     explicar(mut v, visto, texto)
 }
 
+/// Botón de expulsar: cierra la conexión. El juego de iconos no trae este dibujo, así que se traza aquí.
+priv fn expulsar(mut v: ui.View<cliente.Msg>, visto: ui.Id, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
+    let color = poraui.ink(t.foreground)
+    v.row("expulsar", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 16.0, hover_bg: .Some(poraui.ink(t.fill)) }) }) { mut v =>
+        v.canvas_static("dibujo", ui.Size { w: 16.0, h: 16.0 }) { mut ctx =>
+            let trazo = ui.canvas.StrokeStyle { width: 1.5, ink: color, caps: ui.CAP_ROUND }
+            let a = ui.canvas.Pt.new(8.0, 2.5)
+            let b = ui.canvas.Pt.new(14.0, 9.5)
+            let c = ui.canvas.Pt.new(2.0, 9.5)
+            ctx.line(a, b, trazo)
+            ctx.line(b, c, trazo)
+            ctx.line(c, a, trazo)
+            ctx.line(ui.canvas.Pt.new(2.0, 13.5), ui.canvas.Pt.new(14.0, 13.5), trazo)
+        }
+    }
+    v.on_click(.Servidores)
+    v.describe(0, idi.d("Desconectar"))
+    explicar(mut v, visto, idi.d("Cerrar la conexión y volver a la lista de servidores"))
+}
+
 /// Franja superior: a qué se está conectado, búsqueda en el panel activo y ajustes.
 priv fn superior(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
     let idi = s.idioma()
@@ -122,12 +142,16 @@ priv fn lugares(mut v: ui.View<cliente.Msg>, s: cliente.Modelo, lado: cliente.La
 /// Atrás, adelante, subir y la ruta completa, con cada tramo pulsable.
 priv fn ruta(mut v: ui.View<cliente.Msg>, visto: ui.Id, lado: cliente.Lado, p: cliente.panel.Panel, fijada: bool, foco: bool, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
     v.row("ruta", ui.Box { h: .Fixed(38.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        if lado == .Remoto {
+            expulsar(mut v, visto, t, idi)
+            v.row("raya", ui.Box { w: .Fixed(9.0), h: .Fixed(18.0), justify: .Center }) { mut v => poraui.separator(mut v, "linea", .Vertical, t) }
+        }
         mando(mut v, visto, "atras", idi.d(cliente.idioma.m("Carpeta anterior ({0})", [cliente.idioma.atajo_alt("←")])), .ArrowLeft, !p.atras.is_empty(), false, t, accion(lado, .Atras))
         mando(mut v, visto, "adelante", idi.d(cliente.idioma.m("Carpeta siguiente ({0})", [cliente.idioma.atajo_alt("→")])), .ArrowRight, !p.adelante.is_empty(), false, t, accion(lado, .Adelante))
         mando(mut v, visto, "subir", idi.d(cliente.idioma.m("Subir a la carpeta que contiene a esta ({0})", ["⌫"])), .ArrowUp, p.ruta != "/", false, t, accion(lado, .Ir { ruta: cliente.panel.superior(p.ruta) }))
         let todas = cliente.panel.migas(p.ruta)
         // Caben tantos tramos finales como deje el ancho. La raíz y la carpeta actual siempre están.
-        let hueco = ancho_panel(mut v) - 300.0
+        let hueco = ancho_panel(mut v) - if lado == .Remoto { 345.0 } else { 300.0 }
         let tipo = letra(t.muted, 13.0, ui.FACE_REGULAR)
         let desde = todas.len() - 1
         let usado = v.measure_text(recorte_simple(idi.x(todas[desde].texto)), tipo.font) + 60.0
