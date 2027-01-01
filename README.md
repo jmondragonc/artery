@@ -2,45 +2,47 @@
 
 # Artery
 
-Cliente de archivos remoto para Linux: SFTP, FTP y FTPS en dos paneles, fácil de usar. Está hecho en [Blood](https://github.com/anomalyco/blood) con [PoraUI](https://github.com/Porabuild/PoraUI). [rclone](https://rclone.org) hace las transferencias.
+An easy-to-use, two-pane SFTP, FTP and FTPS client for Linux. It is written in [Blood](https://github.com/anomalyco/blood) with [PoraUI](https://github.com/Porabuild/PoraUI). [rclone](https://rclone.org) does the transfers.
 
-## Qué hace
+## Features
 
-- Sube y baja archivos arrastrándolos entre tu equipo y el servidor, con varias copias a la vez.
-- Abre un archivo del servidor con cualquier programa instalado y lo sube cada vez que guardas.
-- Pregunta antes de sobrescribir y antes de borrar.
-- Guarda las contraseñas en el llavero del sistema, no en un archivo.
-- Comprueba la huella de cada servidor SFTP con tu `known_hosts`.
+- Drag files between your computer and the server, with several copies at a time.
+- Open a server file with any installed app. Artery uploads it every time you save.
+- Artery asks before it overwrites or deletes.
+- Passwords are stored in the system keychain, not in a file.
+- The fingerprint of every SFTP server is checked against your `known_hosts`.
 
-## Instalar
+## Install
 
-Es una primera versión, probada solo en Debian 13 con KDE y Wayland. Hay que compilarla.
+This is a first version, tested only on Debian 13 with KDE and Wayland. You need to build it.
 
-1. Pon Blood 0.0.28 en `~/.local/opt/blood-0.0.28`.
-2. Pon rclone 1.76.1 en `~/.local/opt/rclone-1.76.1/rclone`. Para usar otra ruta, define `CLIENTE_RCLONE` al abrir la app.
-3. Instala las bibliotecas del sistema. Pide `sudo`:
+1. Put Blood 0.0.28 in `~/.local/opt/blood-0.0.28`.
+2. Put rclone 1.76.1 in `~/.local/opt/rclone-1.76.1/rclone`. To use another path, set `CLIENTE_RCLONE` when you open the app.
+3. Install the system libraries. This asks for `sudo`:
 
    ```sh
    scripts/instalar-dependencias.sh
    ```
 
-4. Compila e instala para tu usuario:
+4. Build and install for your user:
 
    ```sh
    scripts/instalar.sh
    ```
 
-Artery aparece en el menú de aplicaciones. También se abre con `~/.local/bin/artery`.
+Artery appears in the applications menu. You can also open it with `~/.local/bin/artery`.
 
-La app usa además `secret-tool`, `gio`, `notify-send` y `ssh-keyscan`.
+The app also uses `secret-tool`, `gio`, `notify-send` and `ssh-keyscan`.
 
-## Desarrollo
+## Development
 
-- `blood test` ejecuta las pruebas.
-- `scripts/abrir.sh` compila si hace falta y abre la app con tus servidores.
-- `scripts/probar.sh` la abre con un servidor SFTP local desechable, sin tocar tus datos.
-- [`docs/estado.md`](docs/estado.md) explica los módulos, las decisiones y los límites conocidos.
+The code, its comments and the documents in `docs/` are in Spanish.
 
-## Licencia
+- `blood test` runs the tests.
+- `scripts/abrir.sh` builds the app if needed and opens it with your servers.
+- `scripts/probar.sh` opens it with a disposable local SFTP server and leaves your data alone.
+- [`docs/estado.md`](docs/estado.md) explains the modules, decisions and known limits.
+
+## License
 
 [MIT](LICENSE).
