@@ -184,6 +184,36 @@ priv fn guardar_y_abrir(e: Entorno, mut s: Modelo, g: cliente.servidores.Guardad
     abrir(e, mut s, g.id, mut c, mut ayudas)
 }
 
+/// Añade a la lista los servidores de Transmit que falten. Sus contraseñas no se leen.
+priv fn importar(e: Entorno, mut s: Modelo) needs { std.sys.Fs } {
+    if s.guardando { return }
+    s.aviso = ""
+    s.nota = ""
+    let r = cliente.transmit.traer(e.casa) catch { cliente.motor.Fallo { mensaje } => {
+        s.aviso = mensaje
+        return
+    } }
+    let faltan = cliente.transmit.nuevos(r.servidores, s.servidores)
+    let lista = s.servidores.clone()
+    let con_contrasena = false
+    for g in faltan {
+        if cliente.servidores.usa_contrasena(g) { con_contrasena = true }
+        lista.push(g.clone())
+    }
+    if !faltan.is_empty() {
+        cliente.servidores.guardar(e.casa, lista) catch { cliente.motor.Fallo { mensaje } => {
+            s.aviso = mensaje
+            return
+        } }
+        s.servidores = move lista
+    }
+    let idi = s.idioma()
+    s.nota_titulo = if faltan.is_empty() { idi.d("No hay servidores nuevos en Transmit") } else { idi.x(cliente.idioma.m("{0} servidor importado de Transmit|{0} servidores importados de Transmit", ["${faltan.len()}"])) }
+    s.nota = if con_contrasena { idi.d("Las contraseñas no se importan: edita cada servidor con el lápiz y escribe la suya.") } else { idi.d("Los que ya tenías no han cambiado.") }
+    if r.omitidos > 0 { s.nota = "${s.nota} ${idi.x(cliente.idioma.m("{0} no se importó: Artery solo abre SFTP, FTP y FTPS.|{0} no se importaron: Artery solo abre SFTP, FTP y FTPS.", ["${r.omitidos}"]))}" }
+    s.ajustando = false
+}
+
 /// Quita el servidor abierto de la lista.
 priv fn quitar(e: Entorno, mut s: Modelo, g: cliente.servidores.Guardado) needs { std.sys.Fs } fails { cliente.motor.Fallo } {
     let lista: Vec<cliente.servidores.Guardado> = []
@@ -486,6 +516,7 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
         } }
         .CerrarAjustes => s.ajustando = false
         .Ajustar { ajustes } => ajustar(e, mut s, ajustes)
+        .Importar => importar(e, mut s)
         .UsarCarpeta => {
             let a = s.ajustes.clone()
             a.carpeta = s.local.ruta.clone()
@@ -634,7 +665,10 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
         for t in s.tareas { if t.estado == .Fallo { fallos += 1 } }
         let g = cliente.servidores.Guardado { nombre: s.idioma().x(if fallos == 0 { cliente.idioma.clave("Todo se copió bien.") } else { cliente.idioma.m("{0} transferencia con error.|{0} transferencias con error.", ["$fallos"]) }) }
         let titulo = s.idioma().d("Transferencias terminadas")
-        if cliente.sistema.en_windows() { s.nota = g.nombre.clone() }
+        if cliente.sistema.en_windows() {
+            s.nota = g.nombre.clone()
+            s.nota_titulo = titulo
+        }
         else { encargar(mut s, mut ayudas, "avisar", g, titulo) catch { cliente.motor.Fallo { mensaje } => s.aviso = mensaje } }
     }
     let a = empujar(e, mut s.seguir, mut c.seguir)
@@ -812,6 +846,7 @@ pub fn main() -> u8 {
         s.sistema = cliente.idioma.del_sistema()
         if s.idioma() == .Zh { cliente.sistema.Nativo.fuentes_chinas() }
         s.casa = cliente.sistema.interna(casa)
+        s.transmit = cliente.transmit.hay(casa)
         s.habituales = cliente.ajustes.carpetas_usuario(std.sys.Fs.read_text("$casa/.config/user-dirs.dirs") catch {
             std.sys.IoError { .. } => ""
             std.Malformed { .. } => ""

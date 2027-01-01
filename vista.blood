@@ -52,7 +52,7 @@ priv fn entrada_lateral(mut v: ui.View<cliente.Msg>, clave: str, texto: str, ico
 fn alto_cola(n: u64) -> f32 { if n == 0 { 0.0 } else { 42.0 + std.num.min(n, 3u64).to_f32() * 40.0 } }
 
 /// Alto del aviso, si lo hay.
-fn alto_aviso(s: cliente.Modelo) -> f32 { (if s.aviso.is_empty() { 0.0 } else { 84.0 + (s.idioma().d(s.aviso).len() / 110).to_f32() * 24.0 }) + (if s.nota.is_empty() { 0.0 } else { 84.0 }) }
+fn alto_aviso(s: cliente.Modelo) -> f32 { (if s.aviso.is_empty() { 0.0 } else { 84.0 + (s.idioma().d(s.aviso).len() / 110).to_f32() * 24.0 }) + (if s.nota.is_empty() { 0.0 } else { 84.0 + (s.nota.len() / 150).to_f32() * 24.0 }) }
 
 /// Filas que caben en un panel con la altura actual de la ventana.
 pub fn filas_visibles(s: cliente.Modelo, alto: f32) -> u64 {
@@ -418,6 +418,7 @@ priv fn sin_servidor(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
             v.col("vacio", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
                 poraui.empty_state(mut v, "estado", t, poraui.EmptyState { title: idi.d("Agrega tu primer servidor"), description: idi.d("Aquí verás sus archivos, junto a los de tu equipo."), icon: .Some(.Server) }) { mut v =>
                     poraui.button(mut v, "nuevo", idi.d("Nuevo servidor"), t, poraui.Button { icon: .Some(.Plus) }, .Nuevo)
+                    if s.transmit { poraui.button(mut v, "importar", idi.d("Importar de Transmit"), t, poraui.Button { variant: .Outline }, .Importar) }
                 }
             }
             return
@@ -826,6 +827,11 @@ priv fn ajustes(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
                     }
                     poraui.button(mut v, "actual", idi.d("Usar la actual"), t, poraui.Button { variant: .Outline, size: .Sm }, .UsarCarpeta)
                 }
+                if s.transmit {
+                    renglon(mut v, "transmit", idi.d("Servidores de Transmit"), idi.d("Añade los que falten, con sus carpetas guardadas."), t) { mut v =>
+                        poraui.button(mut v, "importar", idi.d("Importar"), t, poraui.Button { variant: .Outline, size: .Sm }, .Importar)
+                    }
+                }
                 v.text("idioma", idi.d("Idioma"), v.style(letra(t.foreground, t.font_sm, ui.FACE_REGULAR)))
                 v.row("idiomas", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     ajuste(mut v, "sistema", idi.d("El del sistema"), a.idioma.is_empty(), t, cliente.ajustes.Ajustes { idioma: "", ..a.clone() })
@@ -865,7 +871,7 @@ pub fn dibujar(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
                 v.col("avisos", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => poraui.alert(mut v, "aviso", t, poraui.Alert { title: idi.d("Revisa esto"), description: idi.d(s.aviso).replace("\n", " "), color: .Danger }, .Some(.CerrarAviso)) }
             }
             if !s.nota.is_empty() {
-                v.col("notas", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => poraui.alert(mut v, "nota", t, poraui.Alert { title: idi.d("Transferencias terminadas"), description: s.nota.clone(), color: .Success }, .Some(.CerrarAviso)) }
+                v.col("notas", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => poraui.alert(mut v, "nota", t, poraui.Alert { title: s.nota_titulo.clone(), description: s.nota.clone(), color: .Success }, .Some(.CerrarAviso)) }
             }
             v.row("paneles", ui.Box { h: .Fill }) { mut v =>
                 panel(mut v, "local", s, .Local, s.local, caben, t)

@@ -39,6 +39,8 @@ Ajustes (`ajustes.blood`, guardados en `~/.config/artery/ajustes.json`): copias 
 
 Interfaz (rehecha el 2026-12-31 sobre las capturas oficiales de Transmit 5, no sobre el canvas): dos paneles pegados, sin barra lateral ni casillas. Cada panel tiene lugares, atrás, adelante, subir y la ruta completa. El panel derecho es la lista de servidores hasta conectar. La persona rechazó la versión anterior porque no podía salir de la carpeta inicial del servidor.
 
+Importar de Transmit 5 (`transmit.blood`, solo macOS): lee `~/Library/Application Support/Transmit/Connections.transmitstore`, una lista de propiedades binaria de `NSKeyedArchiver`, sin cambiarla. Trae SFTP, FTP y FTPS con su carpeta inicial y sus lugares remotos; omite lo demás y lo dice. No lee las contraseñas del llavero de Transmit. El identificador `transmit-…` evita repetir servidores al importar otra vez.
+
 Abrir con otro programa (`programas.blood`, `edicion.blood`): clic derecho y «Abrir con…», o doble clic, que usa el último programa elegido para esa extensión. Un archivo del servidor se baja a `~/.cache/artery/edicion/<azar>` (modo 700), se vigila cada 400 ms y se sube al guardar. Antes de subir se compara tamaño y fecha con el servidor; si cambió, se pregunta. Las copias con cambios sin subir no se borran.
 
 Siguiente paso pedido: un editor de código dentro de la app.

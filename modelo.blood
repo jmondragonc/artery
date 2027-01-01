@@ -96,6 +96,8 @@ pub enum Msg {
     CerrarAjustes
     Ajustar { ajustes: cliente.ajustes.Ajustes }
     UsarCarpeta
+    /// Trae los servidores guardados en Transmit.
+    Importar
     Cerrar
     CerrarYa
 }
@@ -194,6 +196,9 @@ pub struct Modelo {
     pub aviso: str = ""
     /// Buena noticia que se muestra en la ventana, donde el sistema no deja avisar.
     pub nota: str = ""
+    pub nota_titulo: str = ""
+    /// Hay servidores de Transmit en este equipo.
+    pub transmit: bool = false
     /// Código del idioma del sistema.
     pub sistema: str = ""
     pub ajustes: cliente.ajustes.Ajustes = cliente.ajustes.Ajustes {}

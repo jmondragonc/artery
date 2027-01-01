@@ -1,0 +1,83 @@
+namespace cliente.transmit
+
+/// Archivo inventado con la misma forma que el de Transmit 5: un grupo dentro de otro, y un servidor de cada clase.
+priv fn ejemplo() -> Vec<u8> fails { std.Malformed } {
+    let t = ""
+    t.push("YnBsaXN0MDDUAQIDBAUG6OtZJGFyY2hpdmVyWCRvYmplY3RzVCR0b3BYJHZlcnNpb25fEA9OU0tleWVkQXJjaGl2ZXKvEFMHCA4RFBcaGxwdHiM7PD0+P0FKS0xNTlBaW1xhZ2hpamtsbW5sc3Rsd3hse3xsf4CD")
+    t.push("ipSVlpWXmaKjpKWmp6mxsrO0tbe/wMHCw8XNzs/X29zd31UkbnVsbNIJCgsMWCRjbGFzc2VzWiRjbGFzc25hbWWiDA1XTlNBcnJheVhOU09iamVjdNIJCg8QohANXxAQVFJDb25uZWN0aW9uSXRlbdIJChITohMN")
+    t.push("XxARVFJDb25uZWN0aW9uR3JvdXDSCQoVFqIWDV8QE1RSUGxhY2VSZW1vdGVPYmplY3TSCQoYGaIZDV8QE05TTXV0YWJsZURpY3Rpb25hcnlSRDRWU2VndXJvXWQuZXhhbXBsZS5jb21UZG9yYdIfICEiViRjbGFz")
+    t.push("c1pOUy5vYmplY3RzgAGg3B8kJSYnKCkqKywtLi8wMTIzNDU2Nzg5OldhZGRyZXNzWmlkZW50aWZpZXJUbmFtZV8QEnBhc3N3b3JkSW5LZXljaGFpblRwb3J0WnByaXZhdGVLZXlfEBFwcm9tcHRGb3JQYXNzd29y")
+    t.push("ZFhwcm90b2NvbFpyZW1vdGVQYXRoXHJlbW90ZVBsYWNlc1h1c2VybmFtZYACgAiABoAHCRAAgAAIEkZTU0yAAIAKgAlSRTVUQ3Vib15zMy5leGFtcGxlLmNvbVF40h8gIUCg3B8kJSYnKCkqKywtLi9CQ0QzNEU2")
+    t.push("RkdISYAOgAyADYAAElMzICCAAIAQgA9SRjZpAEUAeABwAGwA7QBjAGkAdABvXWYuZXhhbXBsZS5jb21SZmXSHyAhT6DcHyQlJicoKSorLC0uL1FSUzNUVTZWV1hZgBSAEoATEQhJgAASRlRQU4AAgBaAFVpnLUNs")
+    t.push("aWVudGVzWENsaWVudGVz0h8gIV2jXl9ggAuAEYAX1B9iJSZjZGVmW2Nvbm5lY3Rpb25zgAOAGoAYgBlSQTFuAFQAaQBlAG4AZABhACBOLWWHACAA8QAg2D3eAF1hLmV4YW1wbGUuY29tU2FuYVkvdmFyL3d3dy9R")
+    t.push("bFEv0x8mb3BxclRwYXRogASAIYAiWC92YXIvd3d30x8mb3B1doAkgCVYL3Zhci9sb2fTHyZvcHl6gCeAKFkvdmFyL2xvZy/THyZvcH1+gCqAK1Qvc3J20x8mb3CBgoAtgC7SHyAhhKWFhoeIiYAjgCaAKYAsgC/c")
+    t.push("HyQlJicoKSorLC0uL4uMjTOOjzaQkZKTgB6AHIAdEQiugAASU0ZUUIAggDCAH1JCMlBdYi5leGFtcGxlLmNvbdIfICGYoNwfJCUmJygpKissLS4vmpucMzSdNp6foKGANIAygDOAABJGVFAggACANoA1UkMzWUNv")
+    t.push("biBjbGF2ZV1jLmV4YW1wbGUuY29tVGNhcm9bfi8uc3NoL290cmHSHyAhqKDcHyQlJicoKSorLC0uL6qrrDY0rTaQrq+wgDqAOIA5gDyAAIA9gDtSRzdWQWdlbnRlXWcuZXhhbXBsZS5jb21TZ2ls0h8gIbag3B8k")
+    t.push("JSYnKCkqKywtLi+4ubo2NLs2kLy9voBBgD+AQIAAgACAQ4BCUkg4VE1hbG9fEBAtb1Byb3h5Q29tbWFuZD14UWjSHyAhxKDcHyQlJicoKSorLC0uL8bHyDM0yTaQysvMgEeARYBGgACAAIBJgEhXZy1Ub2Rvc1VU")
+    t.push("b2Rvc9IfICHQptHS09TV1oAxgDeAPoBEgEqAG9QfYiUmY9jZ2oBNgEuATFRrZXlzXxAVZ2xvYmFsQ29ubmVjdGlvbkdyb3Vw0h8gId6g0x/gIOHi5VdOUy5rZXlzgAWi4+SAT4BQoubngFGATtHp6lRyb290gFIS")
+    t.push("AAGGoAAIABEAGwAkACkAMgBEAJoAoAClAK4AuQC8AMQAzQDSANUA6ADtAPABBAEJAQwBIgEnASoBQAFDAUoBWAFdAWIBaQF0AXYBdwGQAZgBowGoAb0BwgHNAeEB6gH1AgICCwINAg8CEQITAhQCFgIYAhkCHgIg")
+    t.push("AiICJAInAiwCOwI9AkICQwJcAl4CYAJiAmQCaQJrAm0CbwJyAoUCkwKWApsCnAK1ArcCuQK7Ar4CwALFAscCyQLLAtYC3wLkAugC6gLsAu4C9wMDAwUDBwMJAwsDDgMrAzkDPQNHA0kDSwNSA1cDWQNbA10DZgNt")
+    t.push("A28DcQN6A4EDgwOFA48DlgOYA5oDnwOmA6gDqgOvA7UDtwO5A7sDvQO/A9gD2gPcA94D4QPjA+gD6gPsA+4D8QPyBAAEBQQGBB8EIQQjBCUEJwQsBC4EMAQyBDUEPwRNBFIEXgRjBGQEfQR/BIEEgwSFBIcEiQSL")
+    t.push("BI4ElQSjBKcErAStBMYEyATKBMwEzgTQBNIE1ATXBNwE7wTxBPYE9wUQBRIFFAUWBRgFGgUcBR4FJgUsBTEFOAU6BTwFPgVABUIFRAVNBU8FUQVTBVgFcAV1BXYFfQWFBYcFigWMBY4FkQWTBZUFmAWdBZ8AAAAA")
+    t.push("AAACAQAAAAAAAADsAAAAAAAAAAAAAAAAAAAFpA==")
+    std.enc.base64_decode_vec(std.bytes.of_str(t), .Standard)?
+}
+
+test "los servidores de Transmit llegan con todos sus datos" {
+    let r = traducir(ejemplo()?)?
+    assert r.servidores.len() == 6
+    // S3, y uno cuyo nombre de equipo sería una opción de ssh.
+    assert r.omitidos == 2
+    let a = r.servidores[0]
+    assert a.id == "transmit-A1"
+    assert a.nombre == "Tienda 中文 ñ 😀"
+    assert a.protocolo == .Sftp
+    assert a.equipo == "a.example.com"
+    assert a.puerto == "2222"
+    assert a.usuario == "ana"
+    assert a.carpeta == "/var/www"
+    assert a.lugares == ["/var/log", "/srv"]
+    assert a.acceso == .Contrasena
+    let b = r.servidores[1]
+    assert b.nombre == "b.example.com"
+    assert b.protocolo == .Ftp
+    assert b.puerto == "21"
+    assert b.usuario.is_empty()
+    assert b.carpeta.is_empty()
+    assert r.servidores[2].acceso == .Clave
+    assert r.servidores[2].archivo_clave == "~/.ssh/otra"
+    assert r.servidores[2].puerto == "22"
+    assert r.servidores[3].acceso == .Agente
+    assert r.servidores[4].protocolo == .Ftps
+    assert r.servidores[4].puerto == "990"
+    assert r.servidores[5].protocolo == .Ftps
+    assert r.servidores[5].puerto == "2121"
+}
+
+test "importar otra vez no repite servidores" {
+    let r = traducir(ejemplo()?)?
+    assert nuevos(r.servidores, []).len() == 6
+    assert nuevos(r.servidores, r.servidores).is_empty()
+    // Cambiado en Artery después de importarlo.
+    let editado = r.servidores[0].clone()
+    editado.equipo = "otro.example.com"
+    assert nuevos(r.servidores, [editado]).len() == 5
+    // Escrito a mano antes de importar.
+    let a_mano = r.servidores[2].clone()
+    a_mano.id = "1"
+    assert nuevos(r.servidores, [a_mano]).len() == 5
+}
+
+test "un archivo dañado no cierra la app" {
+    let d = ejemplo()?
+    assert (try traducir([])) is .Err(_)
+    assert (try traducir(std.bytes.of_str("esto no es una lista de propiedades de Apple, ni de lejos"))) is .Err(_)
+    for i in 0..d.len() {
+        let _ = try traducir(d[0..i])
+        for x in [0u8, 255u8, 223u8] {
+            let roto = d.clone()
+            roto[i] = x
+            let _ = try traducir(roto)
+        }
+    }
+}

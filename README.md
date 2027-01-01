@@ -11,6 +11,7 @@ A two-pane SFTP, FTP and FTPS client for macOS, Windows and Linux. It is written
 - Artery asks before it overwrites or deletes, unless you change that in Settings.
 - Passwords are stored in the system keychain: Keychain on macOS, Credential Manager on Windows, and the Secret Service (such as KWallet) on Linux.
 - The fingerprint of every SFTP server is checked against your `known_hosts`.
+- On macOS, import your servers and their saved folders from Transmit 5. Passwords are not imported.
 - Available in English, Spanish, Brazilian Portuguese, French, German, Russian and Simplified Chinese. Artery follows the system language; you can pick another one in Settings.
 
 ## Install

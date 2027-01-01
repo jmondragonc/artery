@@ -6,8 +6,10 @@ Escribe en la carpeta personal y en el llavero, así que solo corre en una máqu
 
     paquete.py <ejecutable> <rclone> <carpeta de capturas>
 """
+import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -308,6 +310,29 @@ def main():
             foto(f"5-idioma-{i}")
             app.kill()
             app.wait()
+    if MAC:
+        # El mismo archivo inventado que usa `transmit_tests.blood`.
+        trozos = re.findall(r't\.push\("([^"]+)"\)', leer(os.path.join(AQUI, "..", "..", "transmit_tests.blood")))
+        almacen = f"{CASA}/Library/Application Support/Transmit/Connections.transmitstore"
+        os.makedirs(os.path.dirname(almacen), exist_ok=True)
+        with open(almacen, "wb") as f:
+            f.write(base64.b64decode("".join(trozos)))
+        escribir(os.path.join(DATOS, "servidores.json"), "[]")
+        escribir(os.path.join(DATOS, "ajustes.json"), json.dumps({"carpeta": "~/prueba-artery/local", "idioma": "en"}))
+        app = subprocess.Popen([EXE], env=entorno)
+        procesos.append(app)
+        esperar("se abre sin servidores", lambda: marco(app.pid), 40)
+        time.sleep(3)
+        frente(app.pid)
+        time.sleep(1)
+        foto("6-transmit-antes")
+        _, _, ancho, alto = marco(app.pid)
+        clic(ancho * 3 // 4 + 75, alto // 2 + 48)
+        esperar("importa los servidores de Transmit", lambda: len(json.loads(leer(os.path.join(DATOS, "servidores.json")))) == 6)
+        time.sleep(1)
+        foto("7-transmit-despues")
+        app.kill()
+        app.wait()
     print("Todo bien")
 
 

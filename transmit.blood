@@ -1,0 +1,226 @@
+/// Trae los servidores guardados en Transmit 5. Solo lee su archivo: no lo cambia ni toca sus contraseñas.
+///
+/// `Connections.transmitstore` es una lista de propiedades binaria de Apple con objetos de `NSKeyedArchiver`:
+/// una tabla de objetos que se señalan entre sí por su número.
+namespace cliente.transmit
+
+pub fn archivo(casa: str) -> str { "$casa/Library/Application Support/Transmit/Connections.transmitstore" }
+
+/// Solo hay Transmit para macOS.
+pub fn hay(casa: str) -> bool needs { std.sys.Fs } {
+    cliente.sistema.en_mac() && (std.sys.Fs.exists(archivo(casa)) catch { std.sys.IoError { .. } => false })
+}
+
+pub struct Traidos {
+    pub servidores: Vec<cliente.servidores.Guardado> = []
+    /// Los que Artery no sabe abrir, como los de S3 o WebDAV.
+    pub omitidos: u64 = 0
+}
+
+// Lista de propiedades binaria. Nada de lo que diga el archivo se da por bueno: lo que no cabe es `.Nada`.
+
+const MAXIMO: u64 = 16777216
+
+priv enum Valor {
+    Nada
+    Entero { n: u64 }
+    Texto { t: str }
+    /// Número de un objeto del archivador.
+    Ref { n: u64 }
+    /// Números de objetos del archivo.
+    Lista { de: Vec<u64> }
+    Mapa { claves: Vec<u64>, valores: Vec<u64> }
+}
+
+priv struct Tabla {
+    ancho: u64
+    ancho_ref: u64
+    cuantos: u64
+    inicio: u64
+    /// Objetos del archivador, por su número.
+    objetos: Vec<u64> = []
+}
+
+/// Número de `n` bytes, el mayor primero.
+priv fn numero(d: [u8], desde: u64, n: u64) -> Option<u64> {
+    if n == 0 || n > 8 || desde > d.len || n > d.len - desde { return .None }
+    let r: u64 = 0
+    for i in 0..n { r = (r << 8) | d[desde + i].to_u64() }
+    .Some(r)
+}
+
+priv fn leer(d: [u8], t: Tabla, cual: u64) -> Valor {
+    if cual >= t.cuantos { return .Nada }
+    let sitio = numero(d, t.inicio + cual * t.ancho, t.ancho) ?? return .Nada
+    if sitio >= d.len { return .Nada }
+    let marca = d[sitio].to_u64()
+    let clase = marca >> 4
+    let n = marca & 15
+    let desde = sitio + 1
+    if clase == 0 { return if n == 9 { .Entero { n: 1 } } else if n == 8 { .Entero { n: 0 } } else { .Nada } }
+    if clase == 1 { return if n > 3 { .Nada } else if numero(d, desde, 1u64 << n) is .Some(x) { .Entero { n: x } } else { .Nada } }
+    if clase == 8 { return if numero(d, desde, n + 1) is .Some(x) { .Ref { n: x } } else { .Nada } }
+    if clase != 5 && clase != 6 && clase != 10 && clase != 13 { return .Nada }
+    // Con 15, el largo va detrás, como otro entero.
+    if n == 15 {
+        if desde >= d.len { return .Nada }
+        let m = d[desde].to_u64()
+        if m >> 4 != 1 || m & 15 > 3 { return .Nada }
+        let bytes = 1u64 << (m & 15)
+        n = numero(d, desde + 1, bytes) ?? return .Nada
+        desde += 1 + bytes
+    }
+    let quedan = if desde > d.len { 0 } else { d.len - desde }
+    if n > quedan { return .Nada }
+    if clase == 5 { return .Texto { t: std.text.from_utf8_lossy(d[desde..desde + n]) } }
+    if clase == 6 { return if n * 2 > quedan { .Nada } else { .Texto { t: utf16(d, desde, n) } } }
+    let total = if clase == 13 { n * 2 } else { n }
+    if total * t.ancho_ref > quedan { return .Nada }
+    let a: Vec<u64> = []
+    let b: Vec<u64> = []
+    for i in 0..total {
+        let x = numero(d, desde + i * t.ancho_ref, t.ancho_ref) ?? return .Nada
+        if i < n { a.push(x) } else { b.push(x) }
+    }
+    if clase == 13 { .Mapa { claves: a, valores: b } } else { .Lista { de: a } }
+}
+
+priv fn utf16(d: [u8], desde: u64, n: u64) -> str {
+    let r = ""
+    let i: u64 = 0
+    while i < n {
+        let c = numero(d, desde + i * 2, 2) ?? 0
+        i += 1
+        if c >= 0xD800 && c < 0xDC00 && i < n {
+            let baja = numero(d, desde + i * 2, 2) ?? 0
+            if baja >= 0xDC00 && baja < 0xE000 {
+                c = 0x10000 + ((c - 0xD800) << 10) + (baja - 0xDC00)
+                i += 1
+            }
+        }
+        std.text.push_scalar(mut r, c.to_u32())
+    }
+    r
+}
+
+/// Campo de un objeto, siguiendo la referencia si lo es.
+priv fn campo(d: [u8], t: Tabla, de: Valor, nombre: str) -> Valor {
+    if de is .Mapa { claves, valores } {
+        for i in 0..claves.len() {
+            if leer(d, t, claves[i]) is .Texto { t: k } { if k == nombre { return seguir(d, t, leer(d, t, valores[i])) } }
+        }
+    }
+    .Nada
+}
+
+priv fn seguir(d: [u8], t: Tabla, move v: Valor) -> Valor {
+    if v is .Ref { n } {
+        // El objeto 0 es `$null`.
+        if n == 0 || n >= t.objetos.len() { return .Nada }
+        return leer(d, t, t.objetos[n])
+    }
+    v
+}
+
+priv fn texto(v: Valor) -> str { if v is .Texto { t } { t.trim().clone() } else { "" } }
+priv fn entero(v: Valor) -> u64 { if v is .Entero { n } { n } else { 0 } }
+
+/// Elementos de un `NSArray`.
+priv fn elementos(d: [u8], t: Tabla, v: Valor) -> Vec<Valor> {
+    let r: Vec<Valor> = []
+    if campo(d, t, v, "NS.objects") is .Lista { de } { for x in de { r.push(seguir(d, t, leer(d, t, x))) } }
+    r
+}
+
+/// Lee el contenido del archivo. Falla si no es de Transmit.
+pub fn traducir(d: [u8]) -> Traidos fails { cliente.motor.Fallo } {
+    let malo = cliente.motor.Fallo { mensaje: "No se reconoce el archivo de servidores de Transmit." }
+    if d.len < 40 || std.text.from_utf8_lossy(d[0..8]) != "bplist00" { fail malo }
+    let cola = d.len - 32
+    let t = Tabla { ancho: d[cola + 6].to_u64(), ancho_ref: d[cola + 7].to_u64(), cuantos: numero(d, cola + 8, 8) ?? 0, inicio: numero(d, cola + 24, 8) ?? 0 }
+    if t.ancho == 0 || t.ancho > 8 || t.ancho_ref == 0 || t.ancho_ref > 8 || t.inicio > d.len || t.cuantos > d.len { fail malo }
+    let todo = leer(d, t, numero(d, cola + 16, 8) ?? 0)
+    if campo(d, t, todo, "$$objects") is .Lista { de } { t.objetos = de.clone() } else { fail malo }
+    let raiz = campo(d, t, campo(d, t, todo, "$$top"), "root")
+    // `NSDictionary` guarda por separado sus claves y sus valores.
+    let claves = elementos_de(d, t, raiz, "NS.keys")
+    let valores = elementos(d, t, raiz)
+    let r = Traidos {}
+    let visto = false
+    for i in 0..std.num.min(claves.len(), valores.len()) {
+        if texto(claves[i]) == "globalConnectionGroup" {
+            visto = true
+            grupo(d, t, valores[i], 0, mut r)
+        }
+    }
+    if !visto { fail malo }
+    r
+}
+
+priv fn elementos_de(d: [u8], t: Tabla, v: Valor, nombre: str) -> Vec<Valor> {
+    let r: Vec<Valor> = []
+    if campo(d, t, v, nombre) is .Lista { de } { for x in de { r.push(seguir(d, t, leer(d, t, x))) } }
+    r
+}
+
+/// Recorre un grupo y los que tenga dentro. Un archivo dañado podría dar vueltas: por eso hay un fondo.
+priv fn grupo(d: [u8], t: Tabla, v: Valor, fondo: u64, mut r: Traidos) {
+    if fondo > 8 { return }
+    for x in elementos(d, t, campo(d, t, v, "connections")) {
+        if r.servidores.len() + r.omitidos >= 5000 { return }
+        if campo(d, t, x, "connections") is .Nada {
+            if servidor(d, t, x) is .Some(g) { r.servidores.push(g) } else { r.omitidos += 1 }
+        } else { grupo(d, t, x, fondo + 1, mut r) }
+    }
+}
+
+priv fn servidor(d: [u8], t: Tabla, x: Valor) -> Option<cliente.servidores.Guardado> {
+    // El protocolo son cuatro letras: `SFTP`, `FTP `, `FTPS` (con TLS) y `FSSL` (con TLS desde el principio).
+    let p = entero(campo(d, t, x, "protocol"))
+    let protocolo: cliente.servidores.Protocolo = if p == 0x53465450 { .Sftp } else if p == 0x46545020 { .Ftp } else if p == 0x46545053 || p == 0x4653534C { .Ftps } else { return .None }
+    let g = cliente.servidores.Guardado { protocolo, equipo: texto(campo(d, t, x, "address")), usuario: texto(campo(d, t, x, "username")), nombre: texto(campo(d, t, x, "name")) }
+    let puerto = entero(campo(d, t, x, "port"))
+    g.puerto = if puerto > 0 { "$puerto" } else if p == 0x4653534C { "990" } else { cliente.servidores.puerto_usual(protocolo) }
+    if g.nombre.is_empty() { g.nombre = g.equipo.clone() }
+    g.carpeta = cliente.panel.limpiar(texto(campo(d, t, x, "remotePath")))
+    for l in elementos(d, t, campo(d, t, x, "remotePlaces")) {
+        let ruta = cliente.panel.limpiar(texto(campo(d, t, l, "path")))
+        // La raíz y la carpeta inicial ya salen en la barra de lugares.
+        if !ruta.is_empty() && ruta != "/" && ruta != g.carpeta && !g.lugares.contains(ruta) { g.lugares.push(ruta) }
+    }
+    let clave = texto(campo(d, t, x, "privateKey"))
+    let con_contrasena = entero(campo(d, t, x, "passwordInKeychain")) == 1 || entero(campo(d, t, x, "promptForPassword")) == 1
+    if clave.starts_with("/") || clave.starts_with("~") {
+        g.acceso = .Clave
+        g.archivo_clave = clave
+    } else { g.acceso = if con_contrasena || protocolo != .Sftp { .Contrasena } else { .Agente } }
+    let id = texto(campo(d, t, x, "identifier"))
+    if id.is_empty() { id = "${g.nombre}-${g.usuario}-${g.equipo}-${g.puerto}" }
+    g.id = "transmit-$id"
+    // Las mismas reglas que el formulario, salvo el usuario, que se puede completar después.
+    let prueba = g.clone()
+    if prueba.usuario.is_empty() { prueba.usuario = "x" }
+    if cliente.servidores.revisar(prueba).is_empty() { .Some(g) } else { .None }
+}
+
+/// Los que aún no están en la lista. Se reconocen por su identificador o por llevar al mismo sitio.
+pub fn nuevos(traidos: Vec<cliente.servidores.Guardado>, actuales: Vec<cliente.servidores.Guardado>) -> Vec<cliente.servidores.Guardado> {
+    let r: Vec<cliente.servidores.Guardado> = []
+    for g in traidos {
+        let esta = false
+        for x in actuales {
+            if x.id == g.id || (x.protocolo == g.protocolo && x.equipo == g.equipo && x.puerto == g.puerto && x.usuario == g.usuario && x.carpeta == g.carpeta) { esta = true }
+        }
+        for x in r { if x.id == g.id { esta = true } }
+        if !esta { r.push(g.clone()) }
+    }
+    r
+}
+
+pub fn traer(casa: str) -> Traidos needs { std.sys.Fs } fails { cliente.motor.Fallo } {
+    let ruta = archivo(casa)
+    let datos = std.sys.Fs.read_regular_bounded(ruta, MAXIMO) catch {
+        std.sys.IoError { kind, .. } => fail cliente.motor.Fallo { mensaje: cliente.idioma.m("No se pudo leer {0}: {1}", [ruta.clone(), cliente.idioma.sistema(kind)]) }
+    }
+    traducir(datos.view_of())?
+}
