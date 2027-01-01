@@ -11,3 +11,23 @@ test "solo se fijan las carpetas elegidas que faltan en la barra" {
     s.remoto.elegidos = ["a.txt"]
     assert s.por_fijar(.Remoto).is_empty()
 }
+
+test "la estrella actúa sobre la carpeta elegida y, sin ninguna, sobre la actual" {
+    let g = cliente.servidores.Guardado { id: "1", lugares: ["/srv", "respaldos"] }
+    let s = Modelo { tema: poraui.theme.Theme.light(), local: cliente.panel.Panel {}, servidores: [g], activo: "1" }
+    for x in ["respaldos", "nueva"] { s.remoto.entradas.push(cliente.motor.Entrada { nombre: x.clone(), bytes: -1i64, fecha: "", carpeta: true }) }
+    // La carpeta personal siempre está en la barra.
+    assert s.estrella(.Remoto) is .Nada
+    s.remoto.elegidos = ["nueva"]
+    assert s.estrella(.Remoto) is .Poner { rutas } && rutas == ["nueva"]
+    s.remoto.elegidos = ["respaldos"]
+    assert s.estrella(.Remoto) is .Quitar { rutas } && rutas == ["respaldos"]
+    s.remoto.elegidos = ["respaldos", "nueva"]
+    assert s.estrella(.Remoto) is .Poner { rutas } && rutas == ["nueva"]
+    s.remoto.elegidos = []
+    s.remoto.entradas = []
+    s.remoto.ruta = "/srv"
+    assert s.estrella(.Remoto) is .Quitar { .. }
+    s.remoto.ruta = "/otra"
+    assert s.estrella(.Remoto) is .Poner { rutas } && rutas == ["/otra"]
+}

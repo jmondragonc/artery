@@ -167,7 +167,7 @@ priv fn lugares(mut v: ui.View<cliente.Msg>, s: cliente.Modelo, lado: cliente.La
 }
 
 /// Atrás, adelante, subir y la ruta completa, con cada tramo pulsable.
-priv fn ruta(mut v: ui.View<cliente.Msg>, visto: ui.Id, lado: cliente.Lado, p: cliente.panel.Panel, fijada: bool, foco: bool, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
+priv fn ruta(mut v: ui.View<cliente.Msg>, visto: ui.Id, lado: cliente.Lado, p: cliente.panel.Panel, marca: cliente.Estrella, foco: bool, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
     v.row("ruta", ui.Box { h: .Fixed(38.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         if lado == .Remoto {
             expulsar(mut v, visto, t, idi)
@@ -208,7 +208,10 @@ priv fn ruta(mut v: ui.View<cliente.Msg>, visto: ui.Id, lado: cliente.Lado, p: c
             }
         }
         mando(mut v, visto, "ir", idi.d(cliente.idioma.m("Escribir una ruta para ir a ella ({0})", [cliente.idioma.atajo("L")])), .FolderInput, true, false, t, .PedirRuta { lado })
-        estrella(mut v, visto, if fijada { idi.d("Quitar esta carpeta de los marcadores") } else { idi.d("Añadir esta carpeta a los marcadores") }, fijada, t, .Fijar { lado })
+        if marca is .Nada { mando(mut v, visto, "fijar", idi.d("Esta carpeta siempre está en la barra"), .Star, false, false, t, .Fijar { lado }) } else {
+            let marcada = marca is .Quitar { .. }
+            estrella(mut v, visto, if marcada { idi.d("Quitar de marcadores") } else { idi.d("Añadir a marcadores") }, marcada, t, .Fijar { lado })
+        }
         mando(mut v, visto, "carpeta", idi.d(cliente.idioma.m("Nueva carpeta ({0})", [cliente.idioma.atajo("N")])), .FolderPlus, true, false, t, .NuevaCarpeta { lado })
         mando(mut v, visto, "ocultos", if p.ocultos { idi.d("Esconder archivos ocultos") } else { idi.d("Mostrar archivos ocultos") }, .Eye, true, p.ocultos, t, accion(lado, .Ocultos))
         mando(mut v, visto, "recargar", idi.d(cliente.idioma.m("Recargar ({0})", ["F5"])), .RotateCw, true, false, t, accion(lado, .Recargar))
@@ -311,7 +314,7 @@ priv fn panel(mut v: ui.View<cliente.Msg>, clave: str, s: cliente.Modelo, lado: 
     v.col(clave, ui.Box { h: .Fill, style: v.style(marco) }) { mut v =>
         lugares(mut v, s, lado, p.ruta, t)
         poraui.separator(mut v, "linea1", .Horizontal, t)
-        ruta(mut v, visto(s), lado, p, s.fijados(lado).contains(p.ruta), foco, t, idi)
+        ruta(mut v, visto(s), lado, p, s.estrella(lado), foco, t, idi)
         poraui.separator(mut v, "linea2", .Horizontal, t)
         v.col("hoja", ui.Box { h: .Fill }) { mut v =>
             v.row("cabecera", ui.Box { h: .Fixed(28.0), gap: 10.0, align: .Center, pad: ui.Insets { left: 40.0, right: 32.0 } }) { mut v =>

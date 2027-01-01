@@ -7,7 +7,7 @@ A two-pane SFTP, FTP and FTPS client for macOS, Windows and Linux. It is written
 ## Features
 
 - Drag files between your computer and the server, with several copies at a time.
-- Bookmark folders: drag one to the bar above the path, right-click it, or click the star.
+- Bookmark folders: drag one to the bar above the path, right-click it, or select it and click the star.
 - Open a server file with any installed app. Artery uploads it every time you save.
 - Artery asks before it overwrites or deletes, unless you change that in Settings.
 - Passwords are stored in the system keychain: Keychain on macOS, Credential Manager on Windows, and the Secret Service (such as KWallet) on Linux.

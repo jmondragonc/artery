@@ -345,14 +345,13 @@ priv fn en_panel(e: Entorno, mut s: Modelo, lado: Lado, accion: Accion, mut c: C
     }
 }
 
-/// Fija la carpeta actual en la barra de lugares del panel, o la quita si ya estaba.
+/// Pone o quita marcadores con la estrella.
 priv fn fijar(e: Entorno, mut s: Modelo, lado: Lado) needs { std.sys.Fs } {
-    let ruta = s.panel(lado).ruta.clone()
     let lista = s.fijados(lado)
-    if lista.contains(ruta) { lista.retain { x => x != ruta } } else {
-        if !s.panel(lado).error.is_empty() { return }
-        for m in s.lugares(lado) { if m.ruta == ruta { return } }
-        lista.push(ruta)
+    match s.estrella(lado) {
+        .Poner { rutas } => { for x in rutas { lista.push(x.clone()) } }
+        .Quitar { rutas } => lista.retain { x => !rutas.contains(x) }
+        .Nada => return
     }
     guardar_lugares(e, mut s, lado, lista)
 }

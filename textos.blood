@@ -3,7 +3,7 @@
 /// `{0}`, `{1}`… son datos. `|` separa las formas del plural, que elige el primer dato: dos en general, tres en ruso y una en chino.
 namespace cliente.textos
 
-pub const TEXTOS: [[str; 7]; 264] = [
+pub const TEXTOS: [[str; 7]; 263] = [
     ["No se pudieron leer los ajustes: {0}. Se usan los de fábrica.", "Could not read the settings: {0}. Using the defaults.", "Não foi possível ler os ajustes: {0}. Usando os padrões.", "Impossible de lire les réglages : {0}. Les valeurs par défaut sont utilisées.", "Einstellungen konnten nicht gelesen werden: {0}. Es gelten die Standardwerte.", "Не удалось прочитать настройки: {0}. Используются стандартные.", "无法读取设置：{0}。将使用默认设置。"],
     ["{0} está dañado. Se usan los ajustes de fábrica.", "{0} is damaged. Using the default settings.", "{0} está danificado. Usando os ajustes padrão.", "{0} est endommagé. Les réglages par défaut sont utilisés.", "{0} ist beschädigt. Es gelten die Standardeinstellungen.", "Файл {0} повреждён. Используются стандартные настройки.", "{0} 已损坏。将使用默认设置。"],
     ["No se pudieron guardar los ajustes: {0}", "Could not save the settings: {0}", "Não foi possível salvar os ajustes: {0}", "Impossible d’enregistrer les réglages : {0}", "Einstellungen konnten nicht gespeichert werden: {0}", "Не удалось сохранить настройки: {0}", "无法保存设置：{0}"],
@@ -124,8 +124,7 @@ pub const TEXTOS: [[str; 7]; 264] = [
     ["Subir a la carpeta que contiene a esta ({0})", "Go up to the parent folder ({0})", "Subir para a pasta que contém esta ({0})", "Remonter au dossier parent ({0})", "Zum übergeordneten Ordner ({0})", "На уровень выше ({0})", "转到上级文件夹 ({0})"],
     ["Ir a la raíz", "Go to the root", "Ir para a raiz", "Aller à la racine", "Zum Wurzelverzeichnis", "Перейти в корень", "前往根目录"],
     ["Escribir una ruta para ir a ella ({0})", "Type a path to go to ({0})", "Digitar um caminho para abrir ({0})", "Saisir un chemin à ouvrir ({0})", "Pfad eingeben und öffnen ({0})", "Ввести путь для перехода ({0})", "输入要前往的路径 ({0})"],
-    ["Quitar esta carpeta de los marcadores", "Remove this folder from bookmarks", "Remover esta pasta dos favoritos", "Retirer ce dossier des favoris", "Diesen Ordner aus den Lesezeichen entfernen", "Убрать эту папку из закладок", "从书签中移除此文件夹"],
-    ["Añadir esta carpeta a los marcadores", "Add this folder to bookmarks", "Adicionar esta pasta aos favoritos", "Ajouter ce dossier aux favoris", "Diesen Ordner zu den Lesezeichen hinzufügen", "Добавить эту папку в закладки", "将此文件夹添加到书签"],
+    ["Esta carpeta siempre está en la barra", "This folder is always in the bar", "Esta pasta está sempre na barra", "Ce dossier est toujours dans la barre", "Dieser Ordner ist immer in der Leiste", "Эта папка всегда на панели", "此文件夹始终显示在栏中"],
     ["Nueva carpeta ({0})", "New folder ({0})", "Nova pasta ({0})", "Nouveau dossier ({0})", "Neuer Ordner ({0})", "Новая папка ({0})", "新建文件夹 ({0})"],
     ["Esconder archivos ocultos", "Hide hidden files", "Esconder arquivos ocultos", "Masquer les fichiers cachés", "Versteckte Dateien ausblenden", "Не показывать скрытые файлы", "不显示隐藏文件"],
     ["Mostrar archivos ocultos", "Show hidden files", "Mostrar arquivos ocultos", "Afficher les fichiers cachés", "Versteckte Dateien anzeigen", "Показывать скрытые файлы", "显示隐藏文件"],

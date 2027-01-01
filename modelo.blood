@@ -30,7 +30,7 @@ pub enum Msg {
     Editar { indice: u64 }
     /// Cierra la conexión y vuelve a la lista de servidores.
     Servidores
-    /// Fija la carpeta actual en la barra de lugares, o la quita.
+    /// La estrella: pone o quita de los marcadores las carpetas elegidas o, sin ninguna, la actual.
     Fijar { lado: Lado }
     /// Pide una ruta escrita.
     PedirRuta { lado: Lado }
@@ -295,6 +295,27 @@ pub fn Modelo.por_fijar(s: Modelo, lado: Lado) -> Vec<str> {
         if !ya { r.push(ruta) }
     }
     r
+}
+
+/// Lo que hará la estrella.
+pub enum Estrella { Poner { rutas: Vec<str> }, Quitar { rutas: Vec<str> }, Nada }
+
+/// La estrella actúa sobre las carpetas elegidas o, si no hay ninguna, sobre la que se está viendo.
+pub fn Modelo.estrella(s: Modelo, lado: Lado) -> Estrella {
+    let p = s.panel(lado)
+    if !p.error.is_empty() { return .Nada }
+    let faltan = s.por_fijar(lado)
+    if !faltan.is_empty() { return .Poner { rutas: faltan } }
+    let rutas: Vec<str> = []
+    for e in p.entradas { if e.carpeta && p.elegidos.contains(e.nombre) { rutas.push(cliente.panel.unir(p.ruta, e.nombre)) } }
+    if rutas.is_empty() { rutas.push(p.ruta.clone()) }
+    let fijados = s.fijados(lado)
+    let quitar: Vec<str> = []
+    for x in rutas { if fijados.contains(x) { quitar.push(x.clone()) } }
+    if !quitar.is_empty() { return .Quitar { rutas: quitar } }
+    // Las que están siempre en la barra, como la carpeta personal, no se ponen ni se quitan.
+    for m in s.lugares(lado) { if rutas.contains(m.ruta) { return .Nada } }
+    .Poner { rutas }
 }
 
 pub fn otro(lado: Lado) -> Lado { if lado == .Local { .Remoto } else { .Local } }
