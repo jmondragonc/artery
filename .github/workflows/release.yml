@@ -34,7 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd paquetes
-          test "$(ls | wc -l)" -eq 4
+          test "$(ls | wc -l)" -eq 5
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Artery ${GITHUB_REF_NAME#v}" --notes-file "../docs/releases/$GITHUB_REF_NAME.md" *

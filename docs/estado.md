@@ -14,6 +14,7 @@ Contexto para retomar el proyecto en una sesión nueva. El plan completo está e
 - `idioma.blood` traduce y `textos.blood` es el catálogo, con la frase en español como clave. Un módulo que no conoce el idioma crea la frase con `idioma.m`; la vista la traduce al mostrarla. Una frase nueva se añade al catálogo en los siete idiomas: `idioma_tests.blood` y `scripts/comprobar-textos.py` fallan si falta.
 - El motor de texto de Blood en Linux no busca otra fuente si a la suya le faltan caracteres. En chino, la app pide a fontconfig una que los tenga al arrancar; al cambiar a chino hay que reiniciarla. macOS y Windows no lo necesitan.
 - Mac Intel: la biblioteca de sombreadores de Blood 0.0.28 no dibuja texto en GPU AMD. `scripts/parche-intel.py` obliga a compilarlos al abrir. Revisarlo al actualizar Blood.
+- `scripts/empaquetar-linux.sh` crea el `.deb` para Debian 13. `scripts/prueba/linux.sh` lo instala, lo usa y lo quita en un contenedor limpio, con llavero y FTPS.
 - rclone termina con la app: `setpriv` en Linux, una entrada estándar que se cierra en macOS y un grupo de procesos en Windows.
 - En Windows, el fin de las transferencias se avisa dentro de la ventana.
 

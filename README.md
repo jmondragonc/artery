@@ -34,9 +34,23 @@ Run `Artery-…-windows-x64-setup.exe`. It installs for your account only and do
 
 To use Artery without installing it, extract `Artery-…-windows-x64-portable.zip` and open `artery.exe`. Settings are still stored in your user profile.
 
-### Linux
+### Debian 13 and systems based on it, such as Wild OS, 64-bit
 
-There is no Linux package yet. Artery has been used on Debian 13 with KDE and Wayland, and you need to build it:
+Download `artery_…_amd64.deb` and install it from its folder:
+
+```sh
+sudo apt install ./artery_*_amd64.deb
+```
+
+Artery then appears in the applications menu. If you installed it earlier with `scripts/instalar.sh`, remove that copy, or the menu keeps opening it:
+
+```sh
+rm -f ~/.local/bin/artery ~/.local/share/applications/artery.desktop "$(xdg-user-dir DESKTOP)/artery.desktop"
+```
+
+Your servers and settings stay.
+
+### Build it on Linux
 
 1. Put Blood 0.0.28 in `~/.local/opt/blood-0.0.28`.
 2. Put rclone 1.76.1 in `~/.local/opt/rclone-1.76.1/rclone`. To use another path, set `CLIENTE_RCLONE` when you open the app.

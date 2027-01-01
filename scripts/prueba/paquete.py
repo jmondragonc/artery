@@ -182,21 +182,23 @@ def preparar():
     servir("sftp", 2222, RCLONE, "serve", "sftp", os.path.join(BASE, "sftp"), "--addr", "127.0.0.1:2222", "--user", "prueba", "--authorized-keys", llave + ".pub", "--key", anfitrion,
            "--dir-cache-time", "0s", "--vfs-cache-mode", "off", "--config", "NUL" if WIN else "/dev/null")
     servidores = [{"id": "prueba-sftp", "nombre": "SFTP", "protocolo": "Sftp", "equipo": "127.0.0.1", "puerto": "2222", "usuario": "prueba", "acceso": "Clave", "archivo_clave": llave.replace("\\", "/")}]
-    if MAC or WIN:
-        cert, key = os.path.join(BASE, "cert.pem"), os.path.join(BASE, "key.pem")
-        orden("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-addext", "extendedKeyUsage=serverAuth", "-keyout", key, "-out", cert)
-        # La app solo acepta certificados en los que confíe el sistema.
-        if MAC:
-            orden("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", cert)
-        else:
-            orden("certutil", "-addstore", "-f", "Root", cert)
-        servir("ftps", 2121, sys.executable, os.path.join(AQUI, "ftps.py"), os.path.join(BASE, "ftps"), "2121", "prueba", CLAVE, cert, key)
-        datos = {"id": "prueba-ftps", "nombre": "FTPS", "protocolo": "Ftps", "equipo": "localhost", "puerto": "2121", "usuario": "prueba", "acceso": "Contrasena"}
-        servidores.append(datos)
-        r = subprocess.run([EXE, "--ayudante"], input=json.dumps({"clase": "recordar", "datos": datos, "secreto": CLAVE}).encode(), capture_output=True, timeout=30)
-        if json.loads(r.stdout)["error"]:
-            sys.exit(f"El llavero no guardó la contraseña: {r.stdout!r}")
-        print("  bien: contraseña en el llavero", flush=True)
+    cert, key = os.path.join(BASE, "cert.pem"), os.path.join(BASE, "key.pem")
+    orden("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-addext", "extendedKeyUsage=serverAuth", "-keyout", key, "-out", cert)
+    # La app solo acepta certificados en los que confíe el sistema.
+    if MAC:
+        orden("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", cert)
+    elif not WIN:
+        shutil.copy(cert, "/usr/local/share/ca-certificates/prueba-artery.crt")
+        orden("update-ca-certificates")
+    else:
+        orden("certutil", "-addstore", "-f", "Root", cert)
+    servir("ftps", 2121, sys.executable, os.path.join(AQUI, "ftps.py"), os.path.join(BASE, "ftps"), "2121", "prueba", CLAVE, cert, key)
+    datos = {"id": "prueba-ftps", "nombre": "FTPS", "protocolo": "Ftps", "equipo": "localhost", "puerto": "2121", "usuario": "prueba", "acceso": "Contrasena"}
+    servidores.append(datos)
+    r = subprocess.run([EXE, "--ayudante"], input=json.dumps({"clase": "recordar", "datos": datos, "secreto": CLAVE}).encode(), capture_output=True, timeout=30)
+    if json.loads(r.stdout)["error"]:
+        sys.exit(f"El llavero no guardó la contraseña: {r.stdout!r}")
+    print("  bien: contraseña en el llavero", flush=True)
     escribir(os.path.join(DATOS, "servidores.json"), json.dumps(servidores))
     escribir(os.path.join(DATOS, "ajustes.json"), json.dumps({"carpeta": "~/prueba-artery/local", "idioma": "en", "limpiar": True, "programas": [{"extension": "txt", "programa": "habitual"}]}))
     return servidores
@@ -205,8 +207,6 @@ def preparar():
 def main():
     servidores = preparar()
     entorno = {k: v for k, v in os.environ.items() if k != "CLIENTE_RCLONE"}
-    if not (MAC or WIN):
-        entorno["CLIENTE_RCLONE"] = RCLONE
     app = subprocess.Popen([EXE], env=entorno)
     procesos.append(app)
     esperar("la ventana se abre", lambda: marco(app.pid), 40)
