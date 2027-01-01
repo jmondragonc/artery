@@ -3,6 +3,7 @@ namespace cliente.vista
 
 const ALTO_FILA: f32 = 28.0
 /// Azul de las carpetas, para distinguirlas de los archivos de un vistazo.
+const DORADO: poraui.core.RgbaColor = poraui.core.RgbaColor { r: 0.90, g: 0.52, b: 0.01 }
 priv fn tinta_carpeta(t: poraui.theme.Theme) -> poraui.core.RgbaColor { if t.is_dark() { poraui.core.RgbaColor { r: 0.15, g: 0.45, b: 0.90 } } else { poraui.core.RgbaColor { r: 0.03, g: 0.22, b: 0.65 } } }
 
 priv fn letra(c: poraui.core.RgbaColor, puntos: f32, cara: u8) -> ui.Style {
@@ -75,6 +76,16 @@ priv fn mando(mut v: ui.View<cliente.Msg>, visto: ui.Id, clave: str, texto: str,
     explicar(mut v, visto, texto)
 }
 
+/// Estrella de los marcadores: dorada si la carpeta ya es uno.
+priv fn estrella(mut v: ui.View<cliente.Msg>, visto: ui.Id, texto: str, marcada: bool, t: poraui.theme.Theme, move msg: cliente.Msg) {
+    v.row("fijar", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 16.0, hover_bg: .Some(poraui.ink(t.fill)) }) }) { mut v =>
+        poraui.pora_icon(mut v, if marcada { "marcada" } else { "libre" }, .Star, 17.0, if marcada { DORADO } else { t.foreground }, "", if marcada { 3.0 } else { 2.0 })
+    }
+    v.on_click(move msg)
+    v.describe(0, texto)
+    explicar(mut v, visto, texto)
+}
+
 /// Botón de expulsar: cierra la conexión. El juego de iconos no trae este dibujo, así que se traza aquí.
 priv fn expulsar(mut v: ui.View<cliente.Msg>, visto: ui.Id, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
     let color = poraui.ink(t.foreground)
@@ -124,7 +135,16 @@ priv fn superior(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
 priv fn lugares(mut v: ui.View<cliente.Msg>, s: cliente.Modelo, lado: cliente.Lado, ruta: str, t: poraui.theme.Theme) {
     let idi = s.idioma()
     let todos = s.lugares(lado)
-    v.row("lugares", ui.Box { h: .Fixed(34.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    let fijados = s.fijados(lado)
+    // Con una carpeta en la mano, la barra enseña que se puede soltar ahí.
+    let recibe = s.arrastre == .Some(lado) && !s.por_fijar(lado).is_empty()
+    let fondo: Option<ui.Color> = if recibe { .Some(poraui.ink(t.soft(.Accent, false))) } else { .None }
+    v.row("lugares", ui.Box { h: .Fixed(34.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: fondo, clip_children: true }) }) { mut v =>
+        if recibe {
+            poraui.pora_icon(mut v, "estrella", .Star, 14.0, t.soft_foreground(.Accent), "", 1.75)
+            v.text("suelta", idi.d("Suelta aquí la carpeta para añadirla a los marcadores"), v.style(letra(t.soft_foreground(.Accent), 13.0, ui.FACE_SEMIBOLD)))
+            return
+        }
         for i in 0..todos.len() {
             let aqui = todos[i].ruta == ruta
             let base = ui.Style { radius: 6.0, bg: if aqui { .Some(poraui.ink(t.fill)) } else { .None }, hover_bg: .Some(poraui.ink(t.fill)) }
@@ -133,6 +153,13 @@ priv fn lugares(mut v: ui.View<cliente.Msg>, s: cliente.Modelo, lado: cliente.La
                 v.text("texto", recorte_simple(idi.x(todos[i].texto)), v.style(letra(t.foreground, 13.0, ui.FACE_REGULAR)))
             }
             v.on_click(accion(lado, .Ir { ruta: todos[i].ruta.clone() }))
+            if fijados.contains(todos[i].ruta) {
+                let suya = todos[i].ruta.clone()
+                v.on_input { move ev =>
+                    if ev.kind is .Down { button, .. } { if button == .Right { return .Send(.MenuLugar { lado, ruta: suya.clone(), x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }) } }
+                    .Pass
+                }
+            }
             v.describe(0, idi.x(cliente.idioma.m("Ir a {0}", [todos[i].texto.clone()])))
             explicar(mut v, visto(s), if todos[i].ruta.is_empty() { idi.d("Carpeta personal en el servidor") } else { idi.x(cliente.idioma.m("Ir a {0}", [todos[i].ruta.clone()])) })
         }
@@ -181,7 +208,7 @@ priv fn ruta(mut v: ui.View<cliente.Msg>, visto: ui.Id, lado: cliente.Lado, p: c
             }
         }
         mando(mut v, visto, "ir", idi.d(cliente.idioma.m("Escribir una ruta para ir a ella ({0})", [cliente.idioma.atajo("L")])), .FolderInput, true, false, t, .PedirRuta { lado })
-        mando(mut v, visto, "fijar", if fijada { idi.d("Quitar esta carpeta de los accesos de arriba") } else { idi.d("Fijar esta carpeta en los accesos de arriba") }, if fijada { .PinOff } else { .Pin }, true, fijada, t, .Fijar { lado })
+        estrella(mut v, visto, if fijada { idi.d("Quitar esta carpeta de los marcadores") } else { idi.d("Añadir esta carpeta a los marcadores") }, fijada, t, .Fijar { lado })
         mando(mut v, visto, "carpeta", idi.d(cliente.idioma.m("Nueva carpeta ({0})", [cliente.idioma.atajo("N")])), .FolderPlus, true, false, t, .NuevaCarpeta { lado })
         mando(mut v, visto, "ocultos", if p.ocultos { idi.d("Esconder archivos ocultos") } else { idi.d("Mostrar archivos ocultos") }, .Eye, true, p.ocultos, t, accion(lado, .Ocultos))
         mando(mut v, visto, "recargar", idi.d(cliente.idioma.m("Recargar ({0})", ["F5"])), .RotateCw, true, false, t, accion(lado, .Recargar))
@@ -206,7 +233,8 @@ priv fn fila_que_llega(mut v: ui.View<cliente.Msg>, x: cliente.transferencias.Ta
     }
 }
 
-priv fn fila(mut v: ui.View<cliente.Msg>, visto: ui.Id, ix: u64, lado: cliente.Lado, e: cliente.motor.Entrada, elegida: bool, foco: bool, presa: Option<cliente.Presa>, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
+/// `sobre` es lo que ocupan las filas de encima.
+priv fn fila(mut v: ui.View<cliente.Msg>, visto: ui.Id, ix: u64, sobre: f32, lado: cliente.Lado, e: cliente.motor.Entrada, elegida: bool, foco: bool, presa: Option<cliente.Presa>, t: poraui.theme.Theme, idi: cliente.idioma.Idioma) {
     // La selección del panel activo va a pleno color; la del otro, apagada.
     let plena = elegida && foco
     let fondo: Option<ui.Color> = if plena { .Some(poraui.ink(t.accent)) } else if elegida { .Some(poraui.ink(t.surface_tertiary)) } else { .None }
@@ -242,6 +270,9 @@ priv fn fila(mut v: ui.View<cliente.Msg>, visto: ui.Id, ix: u64, lado: cliente.L
                 }
                 .Up { .. } => {
                     if presa.is_none() { return .Pass }
+                    // Encima de las filas hay 69 puntos de cabecera y ruta, y luego los 34 de la barra de lugares.
+                    let barra = ev.rect.y - sobre - 69.0
+                    if y < barra && y >= barra - 34.0 && (x < mitad) == (lado == .Local) { return .Send(.SoltarEnBarra { lado }) }
                     .Send(.Soltar { lado, dentro: if lado == .Local { x > mitad } else { x < mitad } })
                 }
                 .Cancel => if presa.is_some() { .Send(.Soltar { lado, dentro: false }) } else { .Pass }
@@ -310,7 +341,7 @@ priv fn panel(mut v: ui.View<cliente.Msg>, clave: str, s: cliente.Modelo, lado: 
                     let fin = std.num.min(p.visibles.len(), p.primera + caben)
                     for i in p.primera..fin {
                         let e = p.entradas[p.visibles[i]]
-                        fila(mut v, visto(s), i, lado, e, p.elegidos.contains(e.nombre), foco, if presa is .Some(q) { if q.lado == lado && q.nombre == e.nombre { presa.clone() } else { .None } } else { .None }, t, idi)
+                        fila(mut v, visto(s), i, (llegan.len() + i - p.primera).to_f32() * ALTO_FILA, lado, e, p.elegidos.contains(e.nombre), foco, if presa is .Some(q) { if q.lado == lado && q.nombre == e.nombre { presa.clone() } else { .None } } else { .None }, t, idi)
                     }
                 }
                 v.on_input { move ev =>
@@ -640,13 +671,24 @@ priv fn barra(s: cliente.Modelo, mut v: ui.View<cliente.Msg>) {
 priv fn menu(s: cliente.Modelo, m: cliente.Menu, mut v: ui.View<cliente.Msg>) {
     let idi = s.idioma()
     let t = s.tema
+    if !m.lugar.is_empty() {
+        let sitio = poraui.Popover { anchor: ui.Rect.new(m.x, m.y, 1.0, 1.0), width: 230.0, height: 100.0, offset: 2.0, padding: 6.0 }
+        poraui.popover(mut v, "menu", t, sitio, .CerrarMenu) { mut v =>
+            v.col("opciones", ui.Box { gap: 2.0 }) { mut v =>
+                entrada_lateral(mut v, "abrir", idi.d("Abrir"), .FolderOpen, false, t, accion(m.lado, .Ir { ruta: m.lugar.clone() }))
+                entrada_lateral(mut v, "quitar", idi.d("Quitar de marcadores"), .X, false, t, .QuitarLugar { lado: m.lado, ruta: m.lugar.clone() })
+            }
+        }
+        return
+    }
     let p = s.panel(m.lado)
     let n = p.elegidos.len()
     let carpeta = false
     for e in p.entradas { if n == 1 && e.nombre == p.elegidos[0] { carpeta = e.carpeta } }
     let listo = n > 0 && s.conexion.is_some() && s.remoto.error.is_empty() && s.huella.is_none()
     let archivo: Option<str> = if m.lado == .Local || s.conexion.is_some() { s.archivo_elegido(m.lado) } else { .None }
-    let filas: u64 = 2 + (if carpeta || archivo.is_some() { 1u64 } else { 0u64 }) + (if listo { 1u64 } else { 0u64 }) + (if n == 1 { 1u64 } else { 0u64 }) + (if n > 0 { 1u64 } else { 0u64 })
+    let fijable = !s.por_fijar(m.lado).is_empty()
+    let filas: u64 = 2 + (if fijable { 1u64 } else { 0u64 }) + (if carpeta || archivo.is_some() { 1u64 } else { 0u64 }) + (if listo { 1u64 } else { 0u64 }) + (if n == 1 { 1u64 } else { 0u64 }) + (if n > 0 { 1u64 } else { 0u64 })
     let sitio = poraui.Popover { anchor: ui.Rect.new(m.x, m.y, 1.0, 1.0), width: 230.0, height: filas.to_f32() * 40.0 + 20.0, offset: 2.0, padding: 6.0 }
     let lado = m.lado
     poraui.popover(mut v, "menu", t, sitio, .CerrarMenu) { mut v =>
@@ -654,6 +696,7 @@ priv fn menu(s: cliente.Modelo, m: cliente.Menu, mut v: ui.View<cliente.Msg>) {
             if carpeta { entrada_lateral(mut v, "abrir", idi.d("Abrir"), .FolderOpen, false, t, accion(lado, .Abrir { nombre: p.elegidos[0].clone() })) }
             if archivo is .Some(x) { entrada_lateral(mut v, "con", idi.d("Abrir con…"), .AppWindow, false, t, .AbrirCon { lado, nombre: x.clone() }) }
             if listo { entrada_lateral(mut v, "copiar", verbo(s, lado), if lado == .Local { .Upload } else { .Download }, false, t, .Transferir { lado }) }
+            if fijable { entrada_lateral(mut v, "fijar", idi.d("Añadir a marcadores"), .Star, false, t, .FijarElegidas { lado }) }
             if n == 1 { entrada_lateral(mut v, "nombre", idi.d("Renombrar"), .Pencil, false, t, .Renombrar { lado }) }
             if n > 0 { entrada_lateral(mut v, "borrar", if lado == .Local { idi.d("Mover a la papelera") } else { idi.d("Borrar") }, .Trash2, false, t, .PedirBorrado { lado }) }
             entrada_lateral(mut v, "nueva", idi.d("Nueva carpeta"), .FolderPlus, false, t, .NuevaCarpeta { lado })

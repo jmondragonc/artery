@@ -83,6 +83,13 @@ pub enum Msg {
     Tomar { lado: Lado, nombre: str, x: f32, y: f32 }
     Arrastrar { lado: Lado }
     Soltar { lado: Lado, dentro: bool }
+    /// Carpetas soltadas sobre la barra de lugares de su panel.
+    SoltarEnBarra { lado: Lado }
+    /// Fija las carpetas elegidas.
+    FijarElegidas { lado: Lado }
+    /// Clic derecho en un acceso fijado.
+    MenuLugar { lado: Lado, ruta: str, x: f32, y: f32 }
+    QuitarLugar { lado: Lado, ruta: str }
     Mover { filas: i64, caben: u64 }
     AbrirElegido
     Superior
@@ -119,7 +126,13 @@ pub struct Pista { pub de: ui.Id, pub texto: str, pub sitio: ui.Rect }
 
 pub struct Presa { pub lado: Lado, pub nombre: str, pub x: f32, pub y: f32 }
 
-pub struct Menu { pub lado: Lado, pub x: f32, pub y: f32 }
+pub struct Menu {
+    pub lado: Lado
+    pub x: f32
+    pub y: f32
+    /// Acceso fijado sobre el que se abrió. Vacío en el menú de archivos.
+    pub lugar: str = ""
+}
 
 /// Menú de un campo de texto. La ventana completa el sitio y lo marcado antes de mostrarlo.
 pub struct MenuTexto {
@@ -267,6 +280,21 @@ pub fn Modelo.lugares(s: Modelo, lado: Lado) -> Vec<cliente.panel.Miga> {
 pub fn Modelo.fijados(s: Modelo, lado: Lado) -> Vec<str> {
     if lado == .Local { return s.ajustes.lugares.clone() }
     if s.abierto() is .Some(g) { g.lugares.clone() } else { [] }
+}
+
+/// Rutas de las carpetas elegidas que aún no están en la barra de lugares.
+pub fn Modelo.por_fijar(s: Modelo, lado: Lado) -> Vec<str> {
+    let r: Vec<str> = []
+    let p = s.panel(lado)
+    let estan = s.lugares(lado)
+    for e in p.entradas {
+        if !e.carpeta || !p.elegidos.contains(e.nombre) { continue }
+        let ruta = cliente.panel.unir(p.ruta, e.nombre)
+        let ya = false
+        for m in estan { if m.ruta == ruta { ya = true } }
+        if !ya { r.push(ruta) }
+    }
+    r
 }
 
 pub fn otro(lado: Lado) -> Lado { if lado == .Local { .Remoto } else { .Local } }

@@ -354,9 +354,22 @@ priv fn fijar(e: Entorno, mut s: Modelo, lado: Lado) needs { std.sys.Fs } {
         for m in s.lugares(lado) { if m.ruta == ruta { return } }
         lista.push(ruta)
     }
+    guardar_lugares(e, mut s, lado, lista)
+}
+
+/// Añade a la barra las carpetas elegidas.
+priv fn fijar_elegidas(e: Entorno, mut s: Modelo, lado: Lado) needs { std.sys.Fs } {
+    let nuevas = s.por_fijar(lado)
+    if nuevas.is_empty() { return }
+    let lista = s.fijados(lado)
+    for x in nuevas { lista.push(x.clone()) }
+    guardar_lugares(e, mut s, lado, lista)
+}
+
+priv fn guardar_lugares(e: Entorno, mut s: Modelo, lado: Lado, lista: Vec<str>) needs { std.sys.Fs } {
     if lado == .Local {
         let a = s.ajustes.clone()
-        a.lugares = move lista
+        a.lugares = lista.clone()
         ajustar(e, mut s, a)
         return
     }
@@ -611,6 +624,18 @@ priv fn actualizar(e: Entorno, mut s: Modelo, mut c: Colas, mut ayudas: Vec<Ayud
             if !ya { en_panel(e, mut s, lado, .Elegir { nombre: nombre.clone(), sumar: false }, mut c, mut ayudas) }
             s.foco = lado
             s.tomar(lado, nombre, x, y)
+        }
+        .SoltarEnBarra { lado } => {
+            let arrastrado = s.arrastre.is_some()
+            let _ = s.soltar(false)
+            if arrastrado { fijar_elegidas(e, mut s, lado) }
+        }
+        .FijarElegidas { lado } => fijar_elegidas(e, mut s, lado)
+        .MenuLugar { lado, ruta, x, y } => s.menu = .Some(Menu { lado, x, y, lugar: move ruta })
+        .QuitarLugar { lado, ruta } => {
+            let lista = s.fijados(lado)
+            lista.retain { x => x != ruta }
+            guardar_lugares(e, mut s, lado, lista)
         }
         .Soltar { lado, dentro } => { if s.soltar(dentro) { transferir(mut s, lado) } }
         .Mover { filas, caben } => {

@@ -231,6 +231,14 @@ def main():
         time.sleep(0.7)
         clic(-50, -25)
 
+    # La estrella guarda la carpeta actual en los marcadores y la quita.
+    def marcadores():
+        return json.loads(leer(os.path.join(DATOS, "ajustes.json"))).get("lugares", [])
+    clic(marco(app.pid)[2] // 2 - 127, 103)
+    esperar("la estrella añade el marcador", lambda: len(marcadores()) == 1)
+    clic(marco(app.pid)[2] // 2 - 127, 103)
+    esperar("la estrella quita el marcador", lambda: not marcadores())
+
     for i, s in enumerate(servidores):
         nombre = s["nombre"].lower()
         raiz = os.path.join(BASE, nombre)

@@ -1,0 +1,13 @@
+namespace cliente
+
+test "solo se fijan las carpetas elegidas que faltan en la barra" {
+    let g = cliente.servidores.Guardado { id: "1", carpeta: "/var/www", lugares: ["/var/www/html"] }
+    let s = Modelo { tema: poraui.theme.Theme.light(), local: cliente.panel.Panel {}, servidores: [g], activo: "1" }
+    s.remoto.ruta = "/var/www"
+    for x in ["html", "volvo", "otra"] { s.remoto.entradas.push(cliente.motor.Entrada { nombre: x.clone(), bytes: -1i64, fecha: "", carpeta: true }) }
+    s.remoto.entradas.push(cliente.motor.Entrada { nombre: "a.txt", bytes: 1i64, fecha: "", carpeta: false })
+    s.remoto.elegidos = ["html", "volvo", "a.txt"]
+    assert s.por_fijar(.Remoto) == ["/var/www/volvo"]
+    s.remoto.elegidos = ["a.txt"]
+    assert s.por_fijar(.Remoto).is_empty()
+}
